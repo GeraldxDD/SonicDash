@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { motion } from 'motion/react';
 import { Bookmark, Check, Download, Loader2, Music, Play, RefreshCw } from 'lucide-react';
 import type { FeedCategory, SubscribedChannel, VideoItem } from '../types';
@@ -8,8 +8,11 @@ interface HomeViewProps {
   videos: VideoItem[];
   category: FeedCategory;
   searchQuery: string;
+  correctedQuery?: string;
+  musicMatches?: ReactNode;
   isLoading: boolean;
   isLoadingMore: boolean;
+  hasMore: boolean;
   error: string | null;
   watchLaterIds: Set<string>;
   subscriptions: SubscribedChannel[];
@@ -61,8 +64,11 @@ export function HomeView({
   videos,
   category,
   searchQuery,
+  correctedQuery,
+  musicMatches,
   isLoading,
   isLoadingMore,
+  hasMore,
   error,
   watchLaterIds,
   subscriptions,
@@ -79,7 +85,7 @@ export function HomeView({
 
   useEffect(() => {
     const el = sentinelRef.current;
-    if (!el || isLoading || videos.length === 0) return;
+    if (!el || !hasMore || isLoading || videos.length === 0) return;
 
     const observer = new IntersectionObserver(
       (entries) => {
@@ -91,7 +97,7 @@ export function HomeView({
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [isLoading, isLoadingMore, onLoadMore, videos.length]);
+  }, [hasMore, isLoading, isLoadingMore, onLoadMore, videos.length]);
 
   const filteredVideos =
     !searchQuery && category === 'subscribed' && subscriptions.length > 0
@@ -112,7 +118,7 @@ export function HomeView({
         {searchQuery ? (
           <div className="flex items-center gap-3">
             <h1 className="font-display text-xl font-bold text-[var(--ytx-text)]">
-              Results for &ldquo;{searchQuery}&rdquo;
+              Resultados para &ldquo;{correctedQuery || searchQuery}&rdquo;
             </h1>
             <button
               type="button"
@@ -161,6 +167,9 @@ export function HomeView({
         </button>
       </div>
 
+      {correctedQuery && correctedQuery !== searchQuery && <p className="mb-3 text-sm opacity-75">Búsqueda original: {searchQuery}</p>}
+      {musicMatches}
+
       {!searchQuery && category === 'subscribed' && subscriptions.length === 0 && (
         <div className="mb-6 rounded-2xl border border-[var(--ytx-border)] bg-[var(--ytx-surface)] px-5 py-4 text-sm text-[var(--ytx-text-muted)]">
           Subscribe to channels while watching videos to build your personal feed. Showing recommended creator videos below.
@@ -198,7 +207,7 @@ export function HomeView({
       ) : displayVideos.length === 0 ? (
         <div className="flex flex-col items-center justify-center rounded-3xl border border-[var(--ytx-border)] bg-[var(--ytx-surface)] py-20 text-center">
           <Play size={36} className="mb-3 text-[var(--ytx-text-muted)]" />
-          <h2 className="font-display text-lg font-semibold text-[var(--ytx-text)]">No videos found</h2>
+          <h2 className="font-display text-lg font-semibold text-[var(--ytx-text)]">No encontramos videos</h2>
           <p className="mt-1 text-sm text-[var(--ytx-text-muted)]">
             Try a different search phrase or paste a direct YouTube link above.
           </p>

@@ -39,4 +39,13 @@ test('only the target build consumes the playback checkpoint, once', (context) =
   const updated = takeWebCheckpoint('build-3');
   assert.equal(updated?.query, 'busqueda');
   assert.deepEqual(updated?.queue, []);
+  const album = { id: 123, artistId: 42, artist: 'Banda', title: 'Disco', artwork: '', year: '2020', trackCount: 2 };
+  const tracks = [
+    { id: 10, artistId: 42, artist: 'Banda', title: 'Uno', disc: 1, number: 1, durationMs: 120000 },
+    { id: 11, artistId: 42, artist: 'Banda', title: 'Dos', disc: 1, number: 2, durationMs: 180000 },
+  ];
+  assert.ok(saveWebCheckpoint({ version: 'build-4', tab: 'home', query: '', albumSession: { album, tracks, index: 1 } }));
+  assert.deepEqual(takeWebCheckpoint('build-4')?.albumSession, { album, tracks, index: 1 });
+  assert.ok(saveWebCheckpoint({ version: 'build-4', tab: 'home', query: '', albumSession: { album, tracks, index: 2 } }));
+  assert.equal(takeWebCheckpoint('build-4')?.albumSession, undefined);
 });

@@ -1,4 +1,5 @@
 import { ArtistReferences } from './ArtistReferences';
+import { useArtistCatalog } from '../hooks/useArtistCatalog';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
@@ -279,7 +280,7 @@ export function ShortsView({
               </button>
             </div>
 
-            <ArtistReferences item={commentsVideo} onOpen={(item) => {
+            <ShortsArtistReferences item={commentsVideo} onOpen={(item) => {
               setCommentsVideo(null);
               onOpenRelated(item);
             }} />
@@ -288,6 +289,13 @@ export function ShortsView({
       )}
     </div>
   );
+}
+
+function ShortsArtistReferences({ item, onOpen }: { item: VideoItem; onOpen: (item: VideoItem) => void }) {
+  const { result, loading, loadMore } = useArtistCatalog(item, true);
+  return <ArtistReferences name={result?.name || item.channel} media={result?.media.filter((entry) => entry.id !== item.id) ?? []}
+    albums={[]} albumRun={null} loading={loading || Boolean(result?.loading)} failed={Boolean(result?.failed)}
+    hasMore={Boolean(result?.cursor)} onLoadMore={() => void loadMore()} onOpen={onOpen} />;
 }
 
 function ShortPlayerSlide({

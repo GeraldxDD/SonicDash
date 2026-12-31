@@ -1,4 +1,3 @@
-import { ArtistReferences } from './ArtistReferences';
 import { useSwipeToMini } from '../hooks/useSwipeToMini';
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -18,13 +17,12 @@ import { fetchTrackLyrics } from '../utils/ytxApi';
 
 interface MusicViewProps {
   currentTrack: VideoItem;
-  showReferences: boolean;
+  references?: React.ReactNode;
   onMinimize: () => void;
   isPlaying: boolean;
   currentTime: number;
   duration: number;
   likedIds: Set<string>;
-  onSelectTrack: (track: VideoItem) => void;
   onTogglePlay: () => void;
   onSeek: (timeSec: number) => void;
   onNext?: () => void;
@@ -34,13 +32,12 @@ interface MusicViewProps {
 
 export function MusicView({
   currentTrack: activeTrack,
-  showReferences,
+  references,
   onMinimize,
   isPlaying,
   currentTime,
   duration,
   likedIds,
-  onSelectTrack,
   onTogglePlay,
   onSeek,
   onNext,
@@ -283,7 +280,7 @@ export function MusicView({
           )}
         </div>
       </section>
-      {showReferences && <ArtistReferences item={activeTrack} music onOpen={onSelectTrack} />}
+      {references}
     </div>
   );
 }

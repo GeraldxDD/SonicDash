@@ -1,4 +1,5 @@
 import type { NavTab, VideoItem } from '../types';
+import type { AlbumSession } from './musicCatalog';
 
 export const UPDATE_CHECKPOINT = 'sonicdash_web_update_v1';
 export type WebRelease = { buildId: string; assets: string[] };
@@ -8,6 +9,8 @@ export type WebCheckpoint = {
   tab: NavTab;
   query: string;
   queue?: VideoItem[];
+  artistAnchor?: VideoItem;
+  albumSession?: AlbumSession;
   media?: { item: VideoItem; time: number; playing: boolean; music: boolean; expanded: boolean };
 };
 
@@ -37,7 +40,16 @@ export function takeWebCheckpoint(buildId: string): WebCheckpoint | undefined {
     const queue = Array.isArray(saved.queue) && saved.queue.length <= 16
       ? saved.queue.filter((item) => item && /^[\w-]{11}$/.test(item.id))
       : undefined;
-    return { ...saved, tab: saved.tab === 'library' ? 'library' : 'home', queue };
+    const artistAnchor = saved.artistAnchor && /^[\w-]{11}$/.test(saved.artistAnchor.id) &&
+      typeof saved.artistAnchor.title === 'string' && typeof saved.artistAnchor.channel === 'string'
+      ? saved.artistAnchor : undefined;
+    const session = saved.albumSession;
+    const albumSession = session && Number.isSafeInteger(session.album?.id) && typeof session.album?.title === 'string' &&
+      Array.isArray(session.tracks) && session.tracks.length <= 200 && Number.isInteger(session.index) &&
+      session.index >= 0 && session.index < session.tracks.length && session.tracks.every((track) =>
+        track && Number.isSafeInteger(track.id) && typeof track.artist === 'string' && typeof track.title === 'string')
+      ? session : undefined;
+    return { ...saved, tab: saved.tab === 'library' ? 'library' : 'home', queue, artistAnchor, albumSession };
   } catch { return; }
 }
 
