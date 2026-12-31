@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { nextTrack, rememberPlay, smartSelection } from '../src/preferences.js';
 import { matchesSearch, rankRelevant, uniqueRecordings } from '../src/matching.js';
-import { listenedThreshold, recoveryStep } from '../src/recovery.js';
+import { fallbackRendition, listenedThreshold, recoveryStep } from '../src/recovery.js';
 
 const track = (id, title, artist = 'Grupo') => ({ id, kind: 'audio', title, artist, sources: [{ id: 'src' }] });
 
@@ -50,4 +50,22 @@ test('la recuperación es limitada y el historial exige tiempo realmente escucha
   assert.equal(recoveryStep(0, 'blob:sample'), null);
   assert.equal(listenedThreshold(180), 20);
   assert.equal(listenedThreshold(10), 6);
+});
+
+test('si falla la calidad actual, elige una versión compatible del mismo video', () => {
+  const current = { id: '720', height: 720, type: 'video/webm' };
+  const sources = [current, { id: '480', height: 480, type: 'video/webm' },
+    { id: '360', height: 360, type: 'video/mp4' }, { id: 'original' }];
+  assert.equal(fallbackRendition(sources, current, () => true).id, '480');
+  assert.equal(fallbackRendition(sources, current, (type) => type === 'video/mp4').id, '360');
+  assert.equal(fallbackRendition([current], current, () => true), undefined);
+});
+
+test('una cola filtrada por búsqueda no introduce favoritos aprendidos de otro artista', () => {
+  const one = track('1', 'Canción A', 'Grupo');
+  const two = track('2', 'Canción B', 'Grupo');
+  const other = track('3', 'Canción C', 'Otra banda');
+  const history = [{ track: other, plays: 5, query: 'otra banda' }];
+  assert.equal(nextTrack([one, two], history, one.id, new Set([one.id]), false).id, two.id);
+  assert.equal(nextTrack([one, two], history, two.id, new Set([one.id, two.id]), false), undefined);
 });

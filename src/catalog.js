@@ -1,4 +1,7 @@
-import { alternateVersion, matchesSearch, rankRelevant, searchKey, uniqueRecordings, withoutSubstitutions } from './matching.js';
+import {
+  alternateVersion, byArtist, rankRelevant, recordingKey, recordingsForQuery,
+  resolveArtist, searchKey, uniqueRecordings, withoutSubstitutions,
+} from './matching.js';
 
 export { searchKey } from './matching.js';
 
@@ -7,6 +10,7 @@ const AUDIUS = 'https://api.audius.co/v1';
 const COMMONS = 'https://commons.wikimedia.org/w/api.php';
 const ARCHIVE = 'https://archive.org';
 const ITUNES = 'https://itunes.apple.com/search';
+const ARCHIVE_COLLECTIONS = new Set(['78rpm', 'great78project', 'georgeblood', 'netlabels', 'etree']);
 
 export const TABS = {
   music: { label: 'Música', provider: 'Audius · Internet Archive' },
@@ -136,10 +140,12 @@ function archiveLicense(value) {
 
 function archiveAlbum(row) {
   if (!/^[\w.-]+$/.test(row.identifier ?? '') || !archiveLicense(row.licenseurl) ||
+      /\b(?:you convert|youtube rip|y2mate|ytmp3)\b/.test(searchKey(row.identifier + ' ' + row.title)) ||
       alternateVersion(row.title) || /\b(?:podcasts?|radio show|radioshow|programa de radio)\b/i.test(row.title || '')) return null;
   const id = encodeURIComponent(row.identifier);
   return {
     id: 'archive:' + row.identifier, kind: 'album', provider: 'Internet Archive',
+    curated: [row.collection].flat().some((collection) => ARCHIVE_COLLECTIONS.has(collection)),
     title: String(row.title || row.identifier), artist: [row.creator].flat().filter(Boolean).join(', ') || 'Internet Archive',
     image: ARCHIVE + '/services/img/' + id, link: ARCHIVE + '/details/' + id,
     year: /^\d{4}/.exec(row.date || row.year || '')?.[0],
@@ -245,7 +251,7 @@ async function searchArchive(term, signal) {
         query.split(' ').slice(0, 12).map((word) => '"' + word + '"').join(' AND ') + ')',
       rows: '16', output: 'json',
     });
-    for (const field of ['identifier', 'title', 'creator', 'date', 'licenseurl']) params.append('fl[]', field);
+    for (const field of ['identifier', 'title', 'creator', 'date', 'licenseurl', 'collection']) params.append('fl[]', field);
     const result = await json(ARCHIVE + '/advancedsearch.php?' + params, signal);
     return rankRelevant((result.response?.docs || []).map(archiveAlbum).filter(Boolean), term);
   });
@@ -262,20 +268,10 @@ async function searchAudius(term, signal) {
   });
 }
 
-function musicLink(value) {
-  return httpsUrl(value, 'music.apple.com') || httpsUrl(value, 'itunes.apple.com');
-}
-
-export function officialRecording(row) {
-  const link = musicLink(row.trackViewUrl);
-  if (row.kind !== 'song' || !Number.isSafeInteger(row.trackId) ||
-      !row.trackName || !row.artistName || !link || alternateVersion(row.trackName)) return null;
-  return {
-    id: 'apple:' + row.trackId, title: row.trackName, artist: row.artistName,
-    edition: row.collectionName, albumLink: musicLink(row.collectionViewUrl),
-    image: httpsUrl(row.artworkUrl100), year: /^\d{4}/.exec(row.releaseDate || '')?.[0],
-    duration: Math.round((row.trackTimeMillis || 0) / 1000), link,
-  };
+export function recordingIdentity(row) {
+  if (row.kind !== 'song' || !row.trackName || !row.artistName || alternateVersion(row.trackName)) return null;
+  // Use this service to identify the recording. Do not surface its links or preview URLs.
+  return { title: row.trackName, artist: row.artistName };
 }
 
 async function searchOfficial(term, signal) {
@@ -285,74 +281,107 @@ async function searchOfficial(term, signal) {
     const result = await json(serviceUrl(ITUNES, {
       term, media: 'music', entity: 'song', limit: 32,
     }), signal);
-    return uniqueRecordings(rankRelevant((result.results || []).map(officialRecording).filter(Boolean), term));
+    return uniqueRecordings(rankRelevant((result.results || []).map(recordingIdentity).filter(Boolean), term));
   });
-}
-
-async function findMusicVideos(term, signal) {
-  if (!term) return searchVideos('', signal);
-  let videos = [];
-  let initialError;
-  try {
-    videos = rankRelevant(await searchVideos(term, signal), term);
-  } catch (error) {
-    signal?.throwIfAborted();
-    initialError = error;
-  }
-  if (videos.length) return videos;
-  try {
-    const [best] = await searchOfficial(term, signal);
-    if (best) {
-      const phrase = matchesSearch({ title: best.artist }, term) ? best.artist : best.title;
-      if (searchKey(phrase) !== searchKey(term)) {
-        const videosForName = await searchVideos(phrase, signal);
-        return phrase === best.artist ? rankRelevant(videosForName, best.artist) :
-          videosForName.filter((video) => musicVideoMatch(best, [video]));
-      }
-    }
-  } catch (error) {
-    signal?.throwIfAborted();
-    if (initialError) throw error;
-  }
-  if (initialError) throw initialError;
-  return [];
 }
 
 function unique(items) {
   return [...new Map(items.map((item) => [item.id, item])).values()];
 }
 
-export async function loadCatalog(tab, query, signal) {
+export async function loadCatalog(tab, query, signal, { artistOnly = false } = {}) {
   const term = query.trim().replace(/\s+/g, ' ');
-  const results = await Promise.allSettled([
-    tab === 'video' ? findMusicVideos(term, signal) : searchAudius(term, signal),
-    searchArchive(term, signal),
-    tab === 'music' ? searchOfficial(term, signal) : [],
+  const searchPrimary = tab === 'video' ? searchVideos : searchAudius;
+  const [primary, archive, identity] = await Promise.allSettled([
+    searchPrimary(term, signal),
+    tab === 'music' ? searchArchive(term, signal) : [],
+    searchOfficial(term, signal),
   ]);
   signal?.throwIfAborted();
-  const [primary, archive, official] = results;
-  if (primary.status === 'rejected' && !archive.value?.length && !official.value?.length) throw primary.reason;
-  const originals = official.value || [];
-  const items = withoutSubstitutions(primary.value || [], originals);
+  const canonical = identity.value || [];
+  let items = primary.value || [];
+  let archives = archive.value || [];
+  let primaryError = primary.reason;
+  let archiveError = archive.reason;
+  const artist = term ? resolveArtist(term, canonical, [...items, ...archives], artistOnly) : null;
+  if (term && artist) {
+    if (searchKey(term) !== searchKey(artist.name)) {
+      const [refined, refinedArchive] = await Promise.allSettled([
+        searchPrimary(artist.name, signal),
+        tab === 'music' ? searchArchive(artist.name, signal) : [],
+      ]);
+      signal?.throwIfAborted();
+      if (refined.status === 'fulfilled') {
+        items = unique([...items, ...refined.value]);
+        primaryError = null;
+      } else primaryError ||= refined.reason;
+      if (refinedArchive.status === 'fulfilled') {
+        archives = unique([...archives, ...refinedArchive.value]);
+        archiveError = null;
+      } else archiveError ||= refinedArchive.reason;
+    }
+    items = byArtist(items, artist.name, artist.known);
+    // A community upload can have any artist in its metadata. For catalog
+    // artists require a curated collection instead of accepting that label alone.
+    const candidates = byArtist(archives, artist.name).filter((album) => !artist.known || album.curated).slice(0, 6)
+      .map((album) => ({ ...album, artistFilter: artist.name }));
+    const checked = await Promise.allSettled(candidates.map((album) => loadAlbum(album, signal)));
+    signal?.throwIfAborted();
+    archives = candidates.filter((_, index) => checked[index].value?.tracks.length);
+    if (checked.some(({ status }) => status === 'rejected')) archiveError ||= new Error('No se pudo comprobar un álbum.');
+  } else if (artistOnly && term) {
+    items = [];
+    archives = [];
+  } else if (term) {
+    const recordings = recordingsForQuery(canonical, term);
+    if (recordings.length) {
+      if (tab === 'video' && !items.length) {
+        const [best] = recordings;
+        if (searchKey(best.title) !== searchKey(term)) {
+          try {
+            items = await searchVideos(best.title, signal);
+            primaryError = null;
+          } catch (error) {
+            signal?.throwIfAborted();
+            primaryError ||= error;
+          }
+        }
+      }
+      items = items.filter((item) => recordings.some((recording) =>
+        byArtist([item], recording.artist, true).length && (tab === 'video'
+          ? musicVideoMatch(recording, [item])
+          : recordingKey(item) === recordingKey(recording))));
+      archives = archives.filter((album) => album.curated && recordings.some((recording) => byArtist([album], recording.artist).length));
+    } else {
+      items = rankRelevant(items, term);
+    }
+  }
+  if (primaryError && !items.length && !archives.length) throw primaryError;
   return {
-    items, originals,
-    partial: results.some(({ status }) => status === 'rejected'),
-    albums: rankMatches(unique([...items.map((item) => item.album).filter(Boolean), ...(archive.value || [])]), term),
+    items: withoutSubstitutions(items, canonical).map((item) => artist && item.album
+      ? { ...item, album: { ...item.album, artistFilter: artist.name } } : item),
+    artist: artist?.name || '',
+    partial: Boolean(primaryError || archiveError),
+    albums: rankMatches(unique([...items.map((item) => item.album).filter(Boolean), ...archives]), term)
+      .map((album) => artist ? { ...album, artistFilter: artist.name } : album),
   };
 }
 
 export async function loadAlbum(album, signal) {
-  return cached('album:' + album.id, signal, async () => {
+  return cached('album:' + album.id + ':' + searchKey(album.artistFilter), signal, async () => {
     const [provider, id] = album.id.split(':');
     if (!/^[\w.-]+$/.test(id ?? '') || !['archive', 'audius'].includes(provider)) return { tracks: [], count: 0 };
     if (provider === 'archive') {
       const data = await json(ARCHIVE + '/metadata/' + encodeURIComponent(id), signal);
-      const tracks = archiveTracks(album, data);
-      return { tracks, count: tracks.length };
+      const raw = archiveTracks(album, data);
+      const tracks = album.artistFilter ? byArtist(raw, album.artistFilter) : raw;
+      return { tracks, count: raw.length };
     }
     const data = await json(serviceUrl(AUDIUS + '/playlists/' + id + '/tracks', { app_name: APP_NAME }), signal);
     const raw = data.data || [];
-    return { tracks: raw.map((track) => audiusTrack(track, true)).filter(Boolean), count: album.count || raw.length };
+    const parsed = raw.map((track) => audiusTrack(track, true)).filter(Boolean);
+    const tracks = album.artistFilter ? byArtist(parsed, album.artistFilter) : parsed;
+    return { tracks, count: album.count || raw.length };
   });
 }
 
@@ -360,10 +389,10 @@ export async function findRelated(item, signal) {
   const query = searchKey(item.title).slice(0, 100);
   if (!query) return null;
   if (item.kind === 'audio') {
-    return musicVideoMatch(item, await searchVideos(query, signal));
+    return musicVideoMatch(item, byArtist(await searchVideos(query, signal), item.artist));
   }
   const title = query.replace(/\b(official|music video|video oficial|hd|clip oficial)\b/g, '').replace(/\s+/g, ' ').trim();
   if (!title) return null;
   const tracks = await searchAudius(title, signal);
-  return tracks.find((track) => musicVideoMatch(track, [item])) || null;
+  return byArtist(tracks, item.artist).find((track) => musicVideoMatch(track, [item])) || null;
 }

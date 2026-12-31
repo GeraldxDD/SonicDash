@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { archiveTracks, audiusTrack, bestSource, commonsVideo, loadAlbum, loadCatalog, musicVideoMatch, officialRecording } from '../src/catalog.js';
+import { archiveTracks, audiusTrack, bestSource, commonsVideo, loadAlbum, loadCatalog, musicVideoMatch, recordingIdentity } from '../src/catalog.js';
 
 const track = { id: 'ABC', is_streamable: true, title: 'Jazz en vivo', user: { name: 'Grupo' } };
 const video = {
@@ -109,6 +109,7 @@ test('la búsqueda de videos filtra resultados que no son musicales si falla la 
   t.mock.method(globalThis, 'fetch', async (url) => {
     const target = new URL(url);
     if (target.hostname === 'archive.org') return Response.json({ response: { docs: [] } });
+    if (target.hostname === 'itunes.apple.com') return Response.json({ results: [] });
     const term = target.searchParams.get('gsrsearch');
     if (term.includes('deepcategory:Music_videos')) return Response.json({ error: { code: 'unavailable' } });
     return Response.json({ query: { pages: [
@@ -126,7 +127,7 @@ const official = {
   collectionViewUrl: 'https://music.apple.com/us/album/she-wolf/8',
 };
 
-test('con erratas ofrece grabaciones oficiales y no presenta covers, remixes o cuentas de terceros como la original', async (t) => {
+test('una grabación declarada en otro catálogo no aparece como enlace ni como versión sustituta', async (t) => {
   t.mock.method(globalThis, 'fetch', async (url) => {
     const host = new URL(url).hostname;
     if (host === 'itunes.apple.com') return Response.json({ results: [
@@ -138,12 +139,79 @@ test('con erratas ofrece grabaciones oficiales y no presenta covers, remixes o c
       { ...track, title: 'Shakira - Loba', user: { name: 'Otra persona', is_verified: true } },
       { ...track, id: 'C', title: 'Loba', user: { name: 'Shakira' } },
       { ...track, id: 'D', title: 'Loba (Cover)', user: { name: 'Shakira', is_verified: true } },
+      { ...track, id: 'E', title: 'Shakira Loba me inspira', user: { name: 'Alguien más', is_verified: true } },
     ] });
   });
   const catalog = await loadCatalog('music', 'Shaquira loba');
   assert.deepEqual(catalog.items, []);
-  assert.deepEqual(catalog.originals.map(({ id }) => id), ['apple:421']);
-  assert.equal(catalog.originals[0].albumLink, official.collectionViewUrl);
-  assert.equal('sources' in catalog.originals[0], false);
-  assert.equal(officialRecording({ ...official, trackViewUrl: 'https://music.apple.com.example/loba' }), null);
+  assert.deepEqual(catalog.albums, []);
+  assert.equal('originals' in catalog, false);
+  assert.deepEqual(recordingIdentity(official), { title: 'Loba', artist: 'Shakira' });
+});
+
+test('una búsqueda de artista corrige el nombre e impide resultados por título, género o cuentas que lo imitan', async (t) => {
+  const band = 'Los Bukis';
+  const verified = { ...track, id: 'O', title: 'Tu Cárcel', user: { name: band, is_verified: true } };
+  const fake = { ...verified, id: 'X', title: 'Mentira', user: { name: band, is_verified: false } };
+  const other = { ...verified, id: 'Y', title: 'Los Bukis inspiran', user: { name: 'Otro grupo', is_verified: true } };
+  const allRequests = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const target = new URL(url);
+    if (target.hostname === 'itunes.apple.com') return Response.json({ results: [
+      { ...official, trackName: 'Tu Cárcel', artistName: band },
+    ] });
+    if (target.hostname === 'archive.org') return Response.json({ response: { docs: [] } });
+    allRequests.push(target.searchParams.get('query'));
+    return Response.json({ data: [fake, other, verified] });
+  });
+  const catalog = await loadCatalog('music', 'Los Buquis', undefined, { artistOnly: true });
+  assert.equal(catalog.artist, band);
+  assert.deepEqual(catalog.items.map(({ id }) => id), ['music:O']);
+  assert.deepEqual(allRequests, ['Los Buquis', band]);
+});
+
+test('un álbum abierto desde la búsqueda por artista conserva el filtro en sus pistas', async (t) => {
+  const album = { id: 'audius:987', artistFilter: 'Grupo' };
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ data: [
+    { ...track, title: 'Fiesta' }, { ...track, id: 'OTHER', user: { name: 'Otro artista' } },
+  ] }));
+  const result = await loadAlbum(album);
+  assert.deepEqual(result.tracks.map(({ id }) => id), ['music:ABC']);
+  assert.equal(result.count, 2);
+});
+
+test('la búsqueda por artista de video rechaza coincidencias solo en el título', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const { hostname } = new URL(url);
+    if (hostname === 'itunes.apple.com') return Response.json({ results: [
+      { ...official, trackName: 'Tu Cárcel', artistName: 'Los Bukis' },
+    ] });
+    const right = { ...video, pageid: 2, title: 'File:Tu Cárcel.webm',
+      videoinfo: [{ ...video.videoinfo[0], extmetadata: { Artist: { value: 'Los Bukis' } } }] };
+    return Response.json({ query: { pages: [{ ...video, title: 'File:Los Bukis en un título.webm' }, right] } });
+  });
+  const result = await loadCatalog('video', 'Los Bukis', undefined, { artistOnly: true });
+  assert.deepEqual(result.items.map(({ id }) => id), ['video:2']);
+  assert.equal(result.albums.length, 0);
+});
+
+test('al corregir un artista da prioridad al catálogo de referencia sobre créditos que solo se le parecen', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const { hostname } = new URL(url);
+    if (hostname === 'itunes.apple.com') return Response.json({ results: [
+      { ...official, trackName: 'Enter Sandman', artistName: 'Metallica' },
+    ] });
+    if (hostname === 'archive.org') {
+      assert.equal(new URL(url).pathname, '/advancedsearch.php');
+      return Response.json({ response: { docs: [{
+        identifier: 'concert-copy', title: 'Concierto de Metallica', creator: 'Metallica',
+        licenseurl: 'https://creativecommons.org/licenses/by/4.0/', collection: ['opensource_audio'],
+      }] } });
+    }
+    return Response.json({ data: [{ ...track, title: 'Otra canción', user: { name: 'Metaliki', is_verified: true } }] });
+  });
+  const result = await loadCatalog('music', 'Metalika');
+  assert.equal(result.artist, 'Metallica');
+  assert.deepEqual(result.items, []);
+  assert.deepEqual(result.albums, []);
 });

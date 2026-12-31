@@ -14,10 +14,16 @@
 
 ## Escuchar y guardar
 
-- **Música** acepta títulos, cantantes, bandas y álbumes aunque falten tildes o haya errores de escritura. Las grabaciones del catálogo oficial se muestran en **Apple Music**, con enlaces a la pista y al álbum. La reproducción completa allí depende de tu región y tu cuenta. MusicDash no usa los adelantos como si fueran canciones completas.
-- **Dentro de MusicDash** se escuchan las pistas públicas de Audius y las grabaciones abiertas de Internet Archive. La búsqueda normal filtra mezclas, covers y remezclas identificadas y distingue las grabaciones disponibles dentro del reproductor. Los álbumes conservan las pistas reproducibles que ofrece su fuente.
-- **Videos** muestra videos musicales de Wikimedia Commons y sus resoluciones disponibles. **Música** permite escuchar un video sin mostrar la imagen. Cuando coincide un video con la canción y el artista, se ofrece el acceso desde el reproductor de audio.
-- **Favoritos** guarda los corazones dorados. Después de que inicias la reproducción, la cola normal prioriza canciones buscadas y escuchadas varias veces. La reproducción automática no cuenta como una escucha nueva. Puedes desactivar o borrar el historial desde el menú de audio; se guarda solo en este dispositivo. Las búsquedas se envían a los catálogos consultados.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:c9d7409271a67e7147b73cc8dc69ba6d416e173a50b317424f661df3b3cbb284 -->
+
+- **Música** busca títulos, cantantes, bandas y álbumes. Activa **Solo por artista o banda** para exigir que el nombre coincida con el crédito real de la grabación, no con una mención en el título. Se toleran algunas erratas y se consulta un catálogo de referencia para identificar grabaciones; sus enlaces y adelantos no aparecen en los resultados.
+- **Playback en MusicDash:** solo se ofrecen pistas públicas de Audius, grabaciones abiertas de Internet Archive y videos musicales de Wikimedia Commons. Si la grabación no está disponible, no se sustituye por otra versión. Si una fuente falla, se puede reintentar dentro del reproductor.
+- **Videos** conserva el selector de resoluciones y permite escuchar el mismo video sin mostrar la imagen. La aplicación intenta otra calidad del mismo archivo cuando falla la elegida. Los enlaces de créditos y licencias son informativos.
+- **Favoritos** guarda los corazones dorados. Después de que inicias una sesión general, la cola puede priorizar canciones buscadas y escuchadas varias veces. Una búsqueda o álbum mantiene la cola dentro de sus resultados. Puedes desactivar o borrar el historial desde el menú de audio; se guarda solo en este dispositivo.
+
+<!-- /coderabbit-ai-generated:v1 -->
 - **Descargar música** y **Descargar video** aparecen para los MP3 abiertos de Internet Archive y los videos de Wikimedia Commons. Audius está disponible para escuchar. En Android, elige **Descargas** u otra carpeta fuera de la app en el selector del sistema; el archivo permanece tras desinstalar MusicDash. El límite por archivo es 250 MB. Consulta el origen y la licencia antes de redistribuirlo.
 
 Los catálogos contienen música nueva e histórica. No se garantiza que todas las canciones tengan un video, un álbum completo o reproducción en MusicDash. El volumen comienza al 100% y se puede amplificar al 300% con ecualizador de cinco bandas cuando la fuente es compatible. MusicDash no agrega anuncios.

@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { bestSource } from './catalog.js';
 import { createMixer, presets } from './audio.js';
-import { recoveryStep, listenedThreshold } from './recovery.js';
+import { fallbackRendition, recoveryStep, listenedThreshold } from './recovery.js';
 
 function mediaSource(item) {
   const probe = document.createElement('video');
   return bestSource(item.sources, (type) => probe.canPlayType(type));
 }
 
-export function usePlayer({ onListened, onFinished, onFailed }) {
+export function usePlayer({ onListened, onFinished, onFailed, onReady }) {
   const media = useRef(null);
   const listening = useRef({ counted: false, seconds: 0, last: null });
   const attempt = useRef(0);
+  const triedAlternative = useRef(false);
   const timeout = useRef(null);
   const wantsPlay = useRef(false);
   const terminal = useRef(false);
@@ -78,6 +79,17 @@ export function usePlayer({ onListened, onFinished, onFailed }) {
     if (media.current !== element || !element.getAttribute('src') || terminal.current) return;
     clearTimeoutForMedia();
     const step = recoveryStep(attempt.current, source?.url);
+    const alternate = wantsPlay.current && !triedAlternative.current && source && sources?.length > 1 && attempt.current > 0
+      ? fallbackRendition(sources, source, (type) => element.canPlayType(type))
+      : null;
+    if (alternate) {
+      terminal.current = true;
+      triedAlternative.current = true;
+      pending.current = { time: element.currentTime || 0, play: true };
+      setSourceId(alternate.id);
+      setError('Probando otra calidad de este video…');
+      return;
+    }
     if (step && wantsPlay.current) {
       // The same failed element can dispatch both an error event and a rejected play promise.
       terminal.current = true;
@@ -92,7 +104,7 @@ export function usePlayer({ onListened, onFinished, onFailed }) {
     wantsPlay.current = false;
     element.pause();
     setPlaying(false);
-    setError('Esta fuente no pudo reproducir la pista. Puedes reintentar o abrirla en su origen.');
+    setError('La fuente no está disponible ahora. Puedes reintentar aquí.');
     onFailed(item);
   }
 
@@ -186,6 +198,7 @@ export function usePlayer({ onListened, onFinished, onFailed }) {
     setItem(next);
     setRefresh(0);
     attempt.current = 0;
+    triedAlternative.current = false;
     listening.current = { counted: false, seconds: 0, last: null };
     activateAudio();
     pending.current = { time: 0, play: true };
@@ -216,6 +229,7 @@ export function usePlayer({ onListened, onFinished, onFailed }) {
     const element = media.current;
     pending.current = { time: element?.currentTime || 0, play: !!element && !element.paused };
     attempt.current = 0;
+    triedAlternative.current = false;
     setCors(true);
     setRefresh(0);
     if (pending.current.play) activateAudio();
@@ -227,6 +241,7 @@ export function usePlayer({ onListened, onFinished, onFailed }) {
     activateAudio();
     setError('');
     attempt.current = 0;
+    triedAlternative.current = false;
     pending.current = { time: element.currentTime || 0, play: true };
     setCors(true);
     setRefresh((value) => value + 1);
@@ -290,15 +305,17 @@ export function usePlayer({ onListened, onFinished, onFailed }) {
       setPlaying(true);
       armTimeout(e.currentTarget);
     },
-    onPlaying: () => {
+    onPlaying: (e) => {
+      if (media.current !== e.currentTarget) return;
       clearTimeoutForMedia();
       setError('');
+      onReady(item);
     },
     onPause: (e) => {
       if (e.currentTarget !== media.current) return;
       listening.current.last = null;
       clearTimeoutForMedia();
-      if (!e.currentTarget.error) wantsPlay.current = false;
+      if (!e.currentTarget.error && !terminal.current) wantsPlay.current = false;
       setPlaying(false);
     },
     onEnded: () => {
@@ -312,6 +329,6 @@ export function usePlayer({ onListened, onFinished, onFailed }) {
   return {
     item, source, sources, mediaProps, mediaKey, playing, time, duration, volume,
     setVolume, levels, setLevels, effectsAvailable, error, select, openFile,
-    changeSource, togglePlayback, seek, pause,
+    changeSource, togglePlayback, seek, pause, retry: () => media.current && retry(media.current),
   };
 }

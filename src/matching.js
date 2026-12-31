@@ -92,7 +92,7 @@ export function withoutSubstitutions(tracks, official) {
       const trackTitle = searchKey(track.title);
       if (!artist || !title) continue;
       const sameArtist = searchKey(track.artist) === artist;
-      if (sameArtist && recordingKey(track) === recordingKey(release) && !track.verified) return false;
+      if (sameArtist && track.provider === 'Audius' && recordingKey(track) === recordingKey(release) && !track.verified) return false;
       if (sameArtist) continue;
       // Identical titles by different artists can be legitimate. A title that names
       // the original performer, but a different account owns it, is a substitution.
@@ -101,5 +101,66 @@ export function withoutSubstitutions(tracks, official) {
       if (trackTitle === title && !track.verified) return false;
     }
     return true;
+  });
+}
+
+const articles = /^(?:the|el|la|los|las) /;
+export function artistKey(name) {
+  return searchKey(name).replace(articles, '');
+}
+
+function artistScore(query, credit) {
+  const input = artistKey(query);
+  const candidate = artistKey(credit);
+  if (!input || !candidate) return 0;
+  if (searchKey(query) === searchKey(credit)) return 30;
+  if (input === candidate) return 20;
+  const target = candidate.split(' ');
+  const parts = input.split(' ');
+  if (parts.length !== target.length || input.length < 4) return 0;
+  const scores = parts.map((part, i) => tokenMatch(part, target[i]));
+  return scores.every((score) => score > 0) ? 1 + scores.reduce((a, b) => a + b, 0) / scores.length : 0;
+}
+
+export function resolveArtist(query, canonical, media, explicit = false) {
+  if (!explicit && /^(?:salsa|rock|pop|jazz|hip hop|electronica|reggaeton|clasica)$/i.test(searchKey(query))) return null;
+  const credits = new Map();
+  for (const [rows, known] of [[media, false], [canonical, true]]) {
+    for (const { artist } of rows) {
+      const key = searchKey(artist);
+      const score = artistScore(query, artist);
+      if (score) credits.set(key, { name: artist, known, score });
+    }
+  }
+  const confidence = ({ score, known }) => score >= 20 ? score + Number(known) : score + (known ? 10 : 0);
+  const [best, second] = [...credits.values()].sort((a, b) => confidence(b) - confidence(a));
+  if (!best || (second && confidence(best) === confidence(second))) return null;
+  return best;
+}
+
+export function byArtist(items, name, known = false) {
+  return items.filter(({ artist, provider, verified }) =>
+    searchKey(artist) === searchKey(name) && (!known || provider !== 'Audius' || verified === true));
+}
+
+export function recordingsForQuery(releases, query) {
+  const requested = words(query).filter((word) => !separators.has(word));
+  if (!requested.length) return [];
+  return releases.filter(({ title, artist }) => {
+    if (artistScore(query, title)) return true;
+    const actual = words(title + ' ' + artist).filter((word) => !separators.has(word));
+    if (actual.length !== requested.length) return false;
+    const pending = requested.filter((term) => {
+      const index = actual.indexOf(term);
+      if (index < 0) return true;
+      actual.splice(index, 1);
+      return false;
+    });
+    return pending.every((term) => {
+      const index = actual.findIndex((word) => tokenMatch(term, word) > 0);
+      if (index < 0) return false;
+      actual.splice(index, 1);
+      return true;
+    });
   });
 }

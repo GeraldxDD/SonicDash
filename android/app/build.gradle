@@ -7,8 +7,8 @@ android {
         applicationId "com.sonicdash.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode (System.getenv("MUSICDASH_VERSION_CODE") ? 100 + Integer.parseInt(System.getenv("MUSICDASH_VERSION_CODE")) : 3)
-        versionName (System.getenv("MUSICDASH_VERSION_NAME")?.replaceFirst("^v", "") ?: "2.1")
+        versionCode (System.getenv("MUSICDASH_VERSION_CODE") ? 100 + Integer.parseInt(System.getenv("MUSICDASH_VERSION_CODE")) : 4)
+        versionName (System.getenv("MUSICDASH_VERSION_NAME")?.replaceFirst("^v", "") ?: "2.2")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
