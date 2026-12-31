@@ -146,12 +146,20 @@ export function TopBar({
           )}
         </div>
 
-        <a href="https://github.com/GeraldxDD/SonicDash/releases/latest/download/SonicDash.apk"
-          className="flex shrink-0 items-center gap-1 rounded-full border px-2 py-2 text-xs"
-          aria-label="Descargar app SonicDash para Android">
-          <Download size={16} aria-hidden="true" />
-          <span className="hidden min-[400px]:inline">Descargar app</span>
-        </a>
+        {import.meta.env.VITE_SONICDASH_APK_KIND !== 'unavailable' ? (
+          <a href={import.meta.env.BASE_URL + 'downloads/SonicDash.apk'}
+            download={import.meta.env.VITE_SONICDASH_APK_KIND === 'official' ? 'SonicDash.apk' : 'SonicDash-prueba.apk'}
+            className="flex shrink-0 items-center gap-1 rounded-full border px-2 py-2 text-xs"
+            aria-label={import.meta.env.VITE_SONICDASH_APK_KIND === 'official' ? 'Descargar app SonicDash' : 'Descargar APK de prueba de SonicDash'}
+            title={import.meta.env.VITE_SONICDASH_APK_KIND === 'official' ? 'Descargar app' : 'Descargar APK de prueba'}>
+            <Download size={16} aria-hidden="true" />
+            <span className="hidden min-[400px]:inline">Descargar app</span>
+            {import.meta.env.VITE_SONICDASH_APK_KIND !== 'official' &&
+              <span className="text-[10px] text-[var(--ytx-text-muted)]">Prueba</span>}
+          </a>
+        ) : (
+          <span className="shrink-0 text-xs text-[var(--ytx-text-muted)]">APK pendiente</span>
+        )}
       </div>
     </header>
   );

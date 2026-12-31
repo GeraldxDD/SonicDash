@@ -66,6 +66,7 @@ class PlaybackService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
 
+        PlaybackSound.load()
         val sources = YouTubeMediaSourceFactory(this)
         // If a hardware decoder fails or hangs at high resolution (the
         // "1080p freezes, audio continues" report on older phones, #34),
@@ -133,12 +134,6 @@ class PlaybackService : MediaLibraryService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         player.setVideoFrameMetadataListener { _, releaseTimeNs, _, _ -> AvSync.onFrameReleased(releaseTimeNs) }
-        player.addListener(object : Player.Listener {
-            override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                PlaybackSound.attach(audioSessionId)
-            }
-        })
-        PlaybackSound.attach(player.audioSessionId)
         player.addListener(SponsorSkipper(player))
         player.addListener(SpeedKeeper(player))
 
@@ -169,7 +164,6 @@ class PlaybackService : MediaLibraryService() {
     private var watchTime: WatchTimeReporter? = null
 
     override fun onDestroy() {
-        PlaybackSound.release()
         resumeSaver?.saveNow()
         watchTime?.finish()
         session?.run {

@@ -28,7 +28,6 @@ import {
   prefetchAdFreeStream,
   resolveAdFreeDirectStream,
   resolveClientDownloadUrl,
-  resolveInstantAdFreeStream,
   triggerBrowserDownload,
   warmMediaCdn,
 } from './utils/clientDownloader';
@@ -127,7 +126,11 @@ export default function App() {
   const [musicTrack, setMusicTrack] = useState<VideoItem | null>(null);
   const [musicAudioUrl, setMusicAudioUrl] = useState<string | undefined>(undefined);
   const [musicEngine, setMusicEngine] = useState<'audio' | 'yt'>('audio');
+  const setIframeVolume = useCallback((volume: number) => {
+    try { musicYtPlayerRef.current?.setVolume(volume); } catch {}
+  }, []);
   const [musicPlaying, setMusicPlaying] = useState(false);
+  const [musicCollapsed, setMusicCollapsed] = useState(false);
   const [musicTime, setMusicTime] = useState(0);
   const [musicDuration, setMusicDuration] = useState(0);
 
@@ -135,12 +138,6 @@ export default function App() {
   const [watchOpen, setWatchOpen] = useState(false);
   const [watchDetails, setWatchDetails] = useState<VideoDetails | null>(null);
   const [loadingWatch, setLoadingWatch] = useState(false);
-  const [watchStreamUrl, setWatchStreamUrl] = useState<string | undefined>(undefined);
-  const [watchResumeTime, setWatchResumeTime] = useState(0);
-  const [watchShouldPlay, setWatchShouldPlay] = useState(true);
-  const [loadingMiniStream, setLoadingMiniStream] = useState(false);
-  const miniResolveIdRef = useRef<string | null>(null);
-  const [videoPlayback, setVideoPlayback] = useState({ isPlaying: false, currentTime: 0, duration: 0 });
 
   const [downloadModalVideo, setDownloadModalVideo] = useState<VideoItem | null>(null);
   const [downloadFormats, setDownloadFormats] = useState<StreamFormat[]>([]);
@@ -434,43 +431,17 @@ export default function App() {
     setMusicPlaying(false);
   }, []);
 
-  const resolveMiniPlayerStream = useCallback(async (video: VideoItem) => {
-    miniResolveIdRef.current = video.id;
-    setLoadingMiniStream(true);
-    try {
-      const res = await resolveInstantAdFreeStream(video.id, {
-        preferredHeight: 480,
-        durationSec: video.durationSec,
-      });
-      if (miniResolveIdRef.current === video.id && res?.downloadUrl) {
-        setWatchStreamUrl(res.downloadUrl);
-      }
-    } catch {
-
-    } finally {
-      if (miniResolveIdRef.current === video.id) {
-        setLoadingMiniStream(false);
-      }
-    }
-  }, []);
-
   const openVideo = useCallback(
-    async (video: VideoItem) => {
+    async (video: VideoItem, expand = true) => {
       const request = ++watchRequest.current;
       ++musicRequest.current;
       pauseAllMusic();
       setShowSettings(false);
       const sameVideo = activeWatchVideo?.id === video.id;
-      if (!sameVideo) {
-        setWatchStreamUrl(undefined);
-        setWatchResumeTime(0);
-        setWatchShouldPlay(true);
-        setVideoPlayback({ isPlaying: true, currentTime: 0, duration: video.durationSec || 0 });
-      }
       setMusicTrack(null);
       setMusicAudioUrl(undefined);
       setActiveWatchVideo(video);
-      setWatchOpen(true);
+      setWatchOpen(expand);
       setLoadingWatch(true);
       if (!sameVideo) {
         setWatchDetails(null);
@@ -478,7 +449,7 @@ export default function App() {
       storage.recordWatch(video);
       recordWatchInteraction(video, 3.8);
       needsPersonalizedRefreshRef.current = true;
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (expand) window.scrollTo({ top: 0, behavior: 'smooth' });
 
       try {
         const details = await fetchVideoDetails(video.id, video);
@@ -495,43 +466,6 @@ export default function App() {
     },
     [activeWatchVideo?.id, pauseAllMusic, storage]
   );
-
-  const playNextVideoInMini = useCallback(async () => {
-    if (smartQueue.current) {
-      const next = smartQueue.current.shift();
-      if (next) void openVideo(next);
-      else setVideoPlayback((previous) => ({ ...previous, isPlaying: false }));
-      return;
-    }
-    const currentId = activeWatchVideo?.id;
-    const relatedCandidate = (watchDetails?.related || []).find((v) => v.id !== currentId);
-    let nextVideo = relatedCandidate;
-    if (!nextVideo && feedVideos.length > 0) {
-      const idx = feedVideos.findIndex((v) => v.id === currentId);
-      nextVideo = feedVideos[(idx + 1) % feedVideos.length];
-      if (nextVideo?.id === currentId) {
-        nextVideo = feedVideos.find((v) => v.id !== currentId);
-      }
-    }
-    if (!nextVideo) return;
-
-    pauseAllMusic();
-    setActiveWatchVideo(nextVideo);
-    setWatchStreamUrl(undefined);
-    setWatchResumeTime(0);
-    setVideoPlayback({ isPlaying: true, currentTime: 0, duration: nextVideo.durationSec || 0 });
-    storage.recordWatch(nextVideo);
-    recordWatchInteraction(nextVideo, 3.2);
-    needsPersonalizedRefreshRef.current = true;
-
-    void resolveMiniPlayerStream(nextVideo);
-    try {
-      const details = await fetchVideoDetails(nextVideo.id, nextVideo);
-      setWatchDetails(details);
-    } catch {
-
-    }
-  }, [activeWatchVideo?.id, feedVideos, openVideo, pauseAllMusic, resolveMiniPlayerStream, storage, watchDetails?.related]);
 
   const startMusicYtFallback = useCallback(
     async (videoId: string) => {
@@ -618,9 +552,12 @@ export default function App() {
       setAudioOptions([]);
       audioHandoff.current = { time: 0, play: true };
       setWatchOpen(false);
-      setVideoPlayback((prev) => ({ ...prev, isPlaying: false }));
+      setActiveWatchVideo(null);
       setShowSettings(false);
-      if (switchToMusicTab) setActiveTab('music');
+      if (switchToMusicTab) {
+        setMusicCollapsed(false);
+        setActiveTab('music');
+      }
       setMusicTrack(track);
       setMusicTime(0);
       setMusicDuration(track.durationSec || 0);
@@ -963,9 +900,6 @@ export default function App() {
     setShowSettings(false);
     setWatchOpen(false);
     setActiveTab(tab);
-    if (tab === 'shorts' || tab === 'music') {
-      setVideoPlayback((prev) => ({ ...prev, isPlaying: false }));
-    }
     if (tab === 'home' && !searchQuery && needsPersonalizedRefreshRef.current) {
       needsPersonalizedRefreshRef.current = false;
       void loadFeed(category, '', true);
@@ -983,19 +917,8 @@ export default function App() {
     return new Set(wl?.videoIds || []);
   }, [storage.playlists]);
 
-  const showMusicMini = Boolean(musicTrack && (activeTab !== 'music' || showSettings || watchOpen));
-  const showVideoMini = Boolean(
-    activeWatchVideo && !watchOpen && !musicTrack && activeTab !== 'shorts'
-  );
-  const miniVideo = showMusicMini ? musicTrack : showVideoMini ? activeWatchVideo : null;
-  const miniIsMusic = showMusicMini;
-  const miniProgress = miniIsMusic
-    ? musicDuration > 0
-      ? musicTime / musicDuration
-      : 0
-    : videoPlayback.duration > 0
-      ? videoPlayback.currentTime / videoPlayback.duration
-      : 0;
+  const showMusicMini = Boolean(musicTrack && (musicCollapsed || activeTab !== 'music' || showSettings || watchOpen));
+  const miniProgress = musicDuration > 0 ? musicTime / musicDuration : 0;
 
   const playPersonal = async (music: boolean) => {
     if (smartLoading) return;
@@ -1102,7 +1025,7 @@ export default function App() {
           {smartLoading ? 'Buscando…' : 'REPRODUCIR'}
         </button>
       </div>
-      <div hidden={showSettings || watchOpen || activeTab !== 'music' || !musicTrack}
+      <div hidden={showSettings || watchOpen || musicCollapsed || activeTab !== 'music' || !musicTrack}
         className="mx-auto max-w-[1440px] px-5 lg:px-8">
         <label className="flex flex-wrap items-center gap-2">
           Calidad de audio
@@ -1118,30 +1041,12 @@ export default function App() {
             {audioOptions.map((option) => <option value={option.url} key={option.url}>{option.label}</option>)}
           </select>
         </label>
-        <PlaybackSound media={audioRef} url={musicAudioUrl} />
+        <PlaybackSound media={audioRef} url={musicAudioUrl} alternatives={audioOptions}
+          externalVolume={musicEngine === 'yt' ? setIframeVolume : undefined} />
       </div>
-      <main>
-        {showSettings ? (
-          <SettingsView
-            settings={storage.settings}
-            totalVisits={totalVisits}
-            historyCount={storage.history.length}
-            likedCount={storage.likedVideos.length}
-            downloadsCount={allDownloadJobs.length}
-            onUpdateSettings={storage.updateSettings}
-            onClearHistory={() => {
-              storage.clearHistory();
-              showToast('Watch history cleared');
-            }}
-            onClearSearchHistory={() => {
-              storage.clearSearchHistory();
-              setLastMusicSearch('');
-              showToast('Search history cleared');
-            }}
-            onBack={() => setShowSettings(false)}
-          />
-        ) : watchOpen && activeWatchVideo ? (
+      {activeWatchVideo && (
           <WatchView
+            key={activeWatchVideo.id}
             video={activeWatchVideo}
             details={watchDetails}
             isLoading={loadingWatch}
@@ -1152,23 +1057,11 @@ export default function App() {
               (watchDetails?.video.channel || activeWatchVideo.channel).toLowerCase()
             )}
             isWatchLater={watchLaterIds.has(activeWatchVideo.id)}
-            initialStreamUrl={watchStreamUrl}
-            initialResumeTime={watchResumeTime}
-            initialShouldPlay={watchShouldPlay}
-            onStreamReady={setWatchStreamUrl}
-            onMinimize={(handoff) => {
-              if (handoff.streamUrl) {
-                setWatchStreamUrl(handoff.streamUrl);
-              } else if (!watchStreamUrl && activeWatchVideo) {
-                void resolveMiniPlayerStream(activeWatchVideo);
-              }
-              setVideoPlayback({
-                isPlaying: handoff.isPlaying,
-                currentTime: handoff.currentTime,
-                duration: handoff.duration,
-              });
-              setWatchOpen(false);
-            }}
+            compact={!watchOpen}
+            suspended={activeTab === 'shorts' && !watchOpen}
+            onMinimize={() => setWatchOpen(false)}
+            onExpand={() => { setShowSettings(false); setWatchOpen(true); }}
+            onClose={() => { ++watchRequest.current; setActiveWatchVideo(null); setWatchOpen(false); }}
             onSelectVideo={(v) => { smartQueue.current = null; void openVideo(v); }}
             onOpenDownload={() =>
               void openDownloadModal({
@@ -1218,13 +1111,34 @@ export default function App() {
             onAutoNext={(related) => {
               if (smartQueue.current) {
                 const next = smartQueue.current.shift();
-                if (next) void openVideo(next);
+                if (next) void openVideo(next, watchOpen);
                 return Boolean(next);
               }
-              if (related) void openVideo(related);
+              if (related) void openVideo(related, watchOpen);
               return Boolean(related);
             }}
-            onPlaybackSync={setVideoPlayback}
+          />
+      )}
+
+      <main hidden={watchOpen && !showSettings}>
+        {showSettings ? (
+          <SettingsView
+            settings={storage.settings}
+            totalVisits={totalVisits}
+            historyCount={storage.history.length}
+            likedCount={storage.likedVideos.length}
+            downloadsCount={allDownloadJobs.length}
+            onUpdateSettings={storage.updateSettings}
+            onClearHistory={() => {
+              storage.clearHistory();
+              showToast('Watch history cleared');
+            }}
+            onClearSearchHistory={() => {
+              storage.clearSearchHistory();
+              setLastMusicSearch('');
+              showToast('Search history cleared');
+            }}
+            onBack={() => setShowSettings(false)}
           />
         ) : activeTab === 'home' ? (
           <HomeView
@@ -1255,6 +1169,8 @@ export default function App() {
           <MusicView
             tracks={musicTracks}
             currentTrack={musicTrack}
+            collapsed={musicCollapsed}
+            onMinimize={() => setMusicCollapsed(true)}
             audioUrl={musicAudioUrl}
             isPlaying={musicPlaying}
             currentTime={musicTime}
@@ -1331,66 +1247,29 @@ export default function App() {
 
       <div className="pointer-events-none fixed inset-x-0 bottom-3.5 z-40 flex flex-col items-center sm:bottom-4">
         <AnimatePresence>
-          {miniVideo && (
+          {showMusicMini && musicTrack && (
             <MiniPlayerBar
-              video={miniVideo}
-              streamUrl={miniIsMusic ? undefined : watchStreamUrl}
-              isLoadingStream={miniIsMusic ? false : loadingMiniStream}
-              isPlaying={miniIsMusic ? musicPlaying : videoPlayback.isPlaying}
-              currentTime={miniIsMusic ? musicTime : videoPlayback.currentTime}
+              video={musicTrack}
+              isPlaying={musicPlaying}
+              currentTime={musicTime}
               progress={miniProgress}
               styleMode={storage.settings.miniPlayerStyle}
-              isMusicMode={miniIsMusic}
-              onTogglePlay={(nextPlaying) => {
-                if (miniIsMusic) {
-                  toggleMusicPlay();
-                } else {
-                  const targetPlaying =
-                    typeof nextPlaying === 'boolean' ? nextPlaying : !videoPlayback.isPlaying;
-                  setVideoPlayback((prev) => ({ ...prev, isPlaying: targetPlaying }));
-                  if (targetPlaying && !watchStreamUrl && activeWatchVideo) {
-                    void resolveMiniPlayerStream(activeWatchVideo);
-                  }
-                }
-              }}
-              onNext={() => {
-                if (miniIsMusic) {
-                  handleNextMusic();
-                } else {
-                  void playNextVideoInMini();
-                }
-              }}
-              onExpand={(liveTime) => {
+              isMusicMode
+              onTogglePlay={toggleMusicPlay}
+              onNext={handleNextMusic}
+              onExpand={() => {
                 setShowSettings(false);
-                if (miniIsMusic) {
-                  setWatchOpen(false);
-                  setActiveTab('music');
-                } else {
-                  if (typeof liveTime === 'number' && Number.isFinite(liveTime)) {
-                    setWatchResumeTime(liveTime);
-                  } else {
-                    setWatchResumeTime(videoPlayback.currentTime);
-                  }
-                  setWatchShouldPlay(videoPlayback.isPlaying);
-                  setWatchOpen(true);
-                }
+                setWatchOpen(false);
+                setMusicCollapsed(false);
+                setActiveTab('music');
               }}
               onClose={() => {
-                if (miniIsMusic) {
-                  ++musicRequest.current;
-                  smartQueue.current = null;
-                  pauseAllMusic();
-                  setMusicAudioUrl(undefined);
-                  setMusicTrack(null);
-                } else {
-                  setActiveWatchVideo(null);
-                  setWatchStreamUrl(undefined);
-                  setWatchOpen(false);
-                  setVideoPlayback({ isPlaying: false, currentTime: 0, duration: 0 });
-                }
-              }}
-              onVideoStateSync={(state) => {
-                setVideoPlayback(state);
+                ++musicRequest.current;
+                smartQueue.current = null;
+                pauseAllMusic();
+                setMusicAudioUrl(undefined);
+                setMusicTrack(null);
+                setMusicCollapsed(false);
               }}
             />
           )}

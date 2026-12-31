@@ -1,3 +1,4 @@
+import { useSwipeToMini } from '../hooks/useSwipeToMini';
 import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
@@ -21,6 +22,8 @@ import { fetchTrackLyrics } from '../utils/ytxApi';
 interface MusicViewProps {
   tracks: VideoItem[];
   currentTrack: VideoItem | null;
+  collapsed: boolean;
+  onMinimize: () => void;
   audioUrl?: string;
   isPlaying: boolean;
   currentTime: number;
@@ -42,6 +45,8 @@ const MUSIC_MOODS = ['Trending', 'Lo-fi', 'Synthwave', 'Pop Hits', 'Indie Chill'
 export function MusicView({
   tracks,
   currentTrack,
+  collapsed,
+  onMinimize,
   isPlaying,
   currentTime,
   duration,
@@ -107,6 +112,7 @@ export function MusicView({
   };
 
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+  const swipe = useSwipeToMini(currentTrack ? onMinimize : undefined);
   const activeTrack = currentTrack || tracks[0] || null;
 
   return (
@@ -152,7 +158,7 @@ export function MusicView({
         ))}
       </div>
 
-      {activeTrack && (
+      {activeTrack && !collapsed && (
         <section className="relative mb-10 overflow-hidden rounded-[30px] border border-[var(--ytx-border-strong)] bg-[#141214] p-6 text-white shadow-2xl lg:p-8">
 
           <div
@@ -174,7 +180,9 @@ export function MusicView({
 
             <div className="flex flex-col items-center lg:items-stretch">
               <div className="mb-3 flex w-full items-center justify-between gap-2 text-xs font-semibold tracking-wider text-white/60">
-                <span className="truncate">SONICDASH · NOW PLAYING</span>
+                {currentTrack ? <button type="button" className="truncate text-left" onClick={onMinimize}>
+                  Minimizar · desliza la portada hacia abajo
+                </button> : <span className="truncate">SONICDASH · NOW PLAYING</span>}
                 <button
                   type="button"
                   onClick={() => onDownloadTrack(activeTrack)}
@@ -186,9 +194,10 @@ export function MusicView({
                 </button>
               </div>
 
-              <div className="aspect-square w-full max-w-[320px] self-center overflow-hidden rounded-[24px] bg-black/40 shadow-2xl ring-1 ring-white/15">
+              <div {...swipe.handlers} className="touch-pan-x aspect-square w-full max-w-[320px] self-center overflow-hidden rounded-[24px] bg-black/40 shadow-2xl ring-1 ring-white/15">
                 <img
                   src={activeTrack.thumbnail}
+                  draggable={false}
                   alt={activeTrack.title}
                   referrerPolicy="no-referrer"
                   className="h-full w-full object-cover"

@@ -4,6 +4,9 @@ on:
   push:
     branches: ['main']
   workflow_dispatch:
+  workflow_run:
+    workflows: ['Publicar SonicDash para Android']
+    types: [completed]
 
 permissions:
   contents: read
@@ -16,6 +19,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -32,10 +36,31 @@ jobs:
       - name: Install dependencies
         run: npm install --legacy-peer-deps
 
+      - name: Preparar descarga local de Android
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APK_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          apk="$RUNNER_TEMP/sonicdash-release.apk"
+          mkdir -p public/downloads
+          if gh release download --repo "$APK_REPOSITORY" --pattern SonicDash.apk --output "$apk"; then
+            unzip -tqq "$apk"
+            cp "$apk" public/downloads/SonicDash.apk
+            echo VITE_SONICDASH_APK_KIND=official >> "$GITHUB_ENV"
+          elif test -f public/downloads/SonicDash.apk; then
+            unzip -tqq public/downloads/SonicDash.apk
+            echo VITE_SONICDASH_APK_KIND=test >> "$GITHUB_ENV"
+          else
+            echo VITE_SONICDASH_APK_KIND=unavailable >> "$GITHUB_ENV"
+          fi
+
       - name: Build static site for GitHub Pages
         env:
           GITHUB_PAGES: 'true'
-        run: npm run build
+        run: |
+          npm run build
+          if test "$VITE_SONICDASH_APK_KIND" != unavailable; then test -s dist/downloads/SonicDash.apk; fi
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
