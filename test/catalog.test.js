@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { archiveTracks, audiusTrack, bestSource, commonsVideo, loadAlbum, loadCatalog, musicVideoMatch } from '../src/catalog.js';
+import { archiveTracks, audiusTrack, bestSource, commonsVideo, loadAlbum, loadCatalog, musicVideoMatch, officialRecording } from '../src/catalog.js';
 
 const track = { id: 'ABC', is_streamable: true, title: 'Jazz en vivo', user: { name: 'Grupo' } };
 const video = {
@@ -23,7 +23,8 @@ const video = {
 test('solo muestra pistas de reproducción pública en Audius', () => {
   assert.match(audiusTrack(track).sources[0].url, /^https:\/\/api\.audius\.co\/v1\/tracks\/ABC\/stream/);
   for (const data of [{ stream_conditions: { purchase: true } }, { is_unlisted: true },
-    { access: { stream: false } }, { id: '../escape' }, { is_streamable: false }]) {
+    { access: { stream: false } }, { id: '../escape' }, { is_streamable: false }, { is_download_only: true },
+    { title: 'Jazz (Club Remix)' }, { remix_of: { tracks: [{ id: '1' }] } }]) {
     assert.equal(audiusTrack({ ...track, ...data }), null);
   }
 });
@@ -47,12 +48,13 @@ test('combina fuentes, conserva álbumes asociados y cancela búsquedas obsoleta
     if (target.hostname === 'archive.org') {
       return Response.json({ response: { docs: [{ identifier: 'jazz-1', title: 'Jazz en Vivo', licenseurl: 'https://creativecommons.org/licenses/by/4.0/' }] } });
     }
+    if (target.hostname === 'itunes.apple.com') return Response.json({ results: [] });
     assert.equal(target.searchParams.get('query'), 'Jazz en vivo');
     return Response.json({ data: [{ ...track, album_backlink: { playlist_id: 123, playlist_name: 'En Vivo' } }] });
   });
   const first = await loadCatalog('music', ' Jazz   en vivo ', controller.signal);
   const second = await loadCatalog('music', 'jazz en vivo', controller.signal);
-  assert.equal(mocked.mock.callCount(), 2);
+  assert.equal(mocked.mock.callCount(), 3);
   assert.equal(first.items[0].id, second.items[0].id);
   assert.deepEqual(first.albums.map(({ id }) => id), ['archive:jazz-1', 'audius:123']);
   controller.abort();
@@ -114,6 +116,34 @@ test('la búsqueda de videos filtra resultados que no son musicales si falla la 
       { ...video, pageid: 23, title: 'File:Concierto de Jazz.webm' },
     ] } });
   });
-  const result = await loadCatalog('video', 'Jazz y prueba');
+  const result = await loadCatalog('video', 'Jazz');
   assert.deepEqual(result.items.map(({ id }) => id), ['video:23']);
+});
+
+const official = {
+  kind: 'song', trackId: 421, trackName: 'Loba', artistName: 'Shakira',
+  collectionName: 'She Wolf', trackViewUrl: 'https://music.apple.com/us/album/loba/8?i=421',
+  collectionViewUrl: 'https://music.apple.com/us/album/she-wolf/8',
+};
+
+test('con erratas ofrece grabaciones oficiales y no presenta covers, remixes o cuentas de terceros como la original', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const host = new URL(url).hostname;
+    if (host === 'itunes.apple.com') return Response.json({ results: [
+      { ...official, trackId: 422, trackName: 'Loba (Remix)' }, official,
+      { ...official, trackId: 423, trackName: 'Hips Don’t Lie' },
+    ] });
+    if (host === 'archive.org') return Response.json({ response: { docs: [] } });
+    return Response.json({ data: [
+      { ...track, title: 'Shakira - Loba', user: { name: 'Otra persona', is_verified: true } },
+      { ...track, id: 'C', title: 'Loba', user: { name: 'Shakira' } },
+      { ...track, id: 'D', title: 'Loba (Cover)', user: { name: 'Shakira', is_verified: true } },
+    ] });
+  });
+  const catalog = await loadCatalog('music', 'Shaquira loba');
+  assert.deepEqual(catalog.items, []);
+  assert.deepEqual(catalog.originals.map(({ id }) => id), ['apple:421']);
+  assert.equal(catalog.originals[0].albumLink, official.collectionViewUrl);
+  assert.equal('sources' in catalog.originals[0], false);
+  assert.equal(officialRecording({ ...official, trackViewUrl: 'https://music.apple.com.example/loba' }), null);
 });
