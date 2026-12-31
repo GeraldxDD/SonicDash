@@ -1,4 +1,4 @@
-name: Deploy YTXTube to GitHub Pages
+name: Deploy SonicDash to GitHub Pages
 
 on:
   push:

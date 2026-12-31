@@ -1238,7 +1238,7 @@ fun BitChordMusicPlayer(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        "YTX MUSIC",
+                        "SONICDASH",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 1.2.sp,
@@ -1250,6 +1250,9 @@ fun BitChordMusicPlayer(
                         fontWeight = FontWeight.Bold,
                         color = c.onSurface,
                     )
+                }
+                IconButton(onClick = { state.sheet = PlayerSheet.Settings }) {
+                    Icon(Icons.Rounded.HighQuality, contentDescription = "Calidad y sonido")
                 }
                 IconButton(onClick = { showTrackMenu = true }) {
                     Icon(

@@ -9,30 +9,20 @@ android {
     compileSdkMinor = 0
 
     defaultConfig {
-        applicationId = "com.tensei.ytxtube"
+        applicationId = "com.geraldxdd.sonicdash"
         minSdk = 24
         targetSdk = 36
-        versionCode = 230
-        versionName = "2.3.0"
+        versionCode = 240
+        versionName = "2.4.0"
     }
 
+    val sonicDashKeystore = providers.environmentVariable("SONICDASH_KEYSTORE").orNull
     signingConfigs {
-        create("release") {
-            val keystoreFile = file("release.keystore")
-            if (keystoreFile.exists()) {
-                storeFile = keystoreFile
-                storePassword = System.getenv("KEYSTORE_PASSWORD") ?: "android"
-                keyAlias = System.getenv("KEY_ALIAS") ?: "androiddebugkey"
-                keyPassword = System.getenv("KEY_PASSWORD") ?: "android"
-                enableV1Signing = true
-                enableV2Signing = true
-                enableV3Signing = true
-            }
-        }
-        getByName("debug") {
-            enableV1Signing = true
-            enableV2Signing = true
-            enableV3Signing = true
+        if (sonicDashKeystore != null) create("release") {
+            storeFile = file(sonicDashKeystore)
+            storePassword = providers.environmentVariable("SONICDASH_KEYSTORE_PASSWORD").get()
+            keyAlias = providers.environmentVariable("SONICDASH_KEY_ALIAS").get()
+            keyPassword = providers.environmentVariable("SONICDASH_KEY_PASSWORD").get()
         }
     }
 
@@ -40,7 +30,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.findByName("release")?.takeIf { file("release.keystore").exists() } ?: signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

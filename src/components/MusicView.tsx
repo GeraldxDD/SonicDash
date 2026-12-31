@@ -115,7 +115,7 @@ export function MusicView({
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl font-bold tracking-tight text-[var(--ytx-text)]">
-            YTX Music
+            SonicDash Música
           </h1>
           <p className="text-sm text-[var(--ytx-text-muted)]">
             Ad-free 256 kbps audio streaming with synced lyrics
@@ -129,7 +129,7 @@ export function MusicView({
             value={musicQuery}
             onChange={(e) => setMusicQuery(e.target.value)}
             placeholder="Search songs, artists, albums..."
-            aria-label="Search YTX Music"
+            aria-label="Search SonicDash Música"
             className="h-10 w-full rounded-full border border-[var(--ytx-border-strong)] bg-[var(--ytx-surface)] pr-4 pl-10 text-sm text-[var(--ytx-text)] placeholder:text-[var(--ytx-text-muted)] focus:border-[var(--ytx-accent)] focus:outline-none"
           />
         </form>
@@ -174,7 +174,7 @@ export function MusicView({
 
             <div className="flex flex-col items-center lg:items-stretch">
               <div className="mb-3 flex w-full items-center justify-between gap-2 text-xs font-semibold tracking-wider text-white/60">
-                <span className="truncate">YTX MUSIC · NOW PLAYING</span>
+                <span className="truncate">SONICDASH · NOW PLAYING</span>
                 <button
                   type="button"
                   onClick={() => onDownloadTrack(activeTrack)}

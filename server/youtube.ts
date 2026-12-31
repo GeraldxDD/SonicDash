@@ -478,7 +478,7 @@ export async function searchYouTube(
     walkRenderers(data.contents, videos, seen, limit, forceShort);
     if (videos.length > 0) return videos;
   } catch (err) {
-    console.warn('[YTXTube] Search fallback:', err instanceof Error ? err.message : String(err));
+    console.warn('[SonicDash] Search fallback:', err instanceof Error ? err.message : String(err));
   }
   return FALLBACK_VIDEOS;
 }
@@ -998,7 +998,7 @@ export async function fetchVideoDetails(
     video,
     description:
       nextMeta.description ||
-      (typeof vd.shortDescription === 'string' ? vd.shortDescription : 'Watch ad-free in YTXTube.'),
+      (typeof vd.shortDescription === 'string' ? vd.shortDescription : 'Watch in SonicDash.'),
     likesText: nextMeta.likesText,
     subscriberCountText: nextMeta.subscriberCountText,
     progressiveFormats,

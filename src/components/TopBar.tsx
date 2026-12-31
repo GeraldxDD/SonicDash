@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Clock, Search, Settings, X } from 'lucide-react';
-import { YtxBrandIcon } from './YtxBrandIcon';
+import { Clock, Download, Search, X } from 'lucide-react';
+import { SonicDashIcon } from './SonicDashIcon';
 
 interface TopBarProps {
   searchQuery: string;
@@ -8,8 +8,6 @@ interface TopBarProps {
   onSearchSubmit: (query: string) => void;
   onRemoveHistory: (query: string) => void;
   onLogoClick: () => void;
-  onOpenSettings: () => void;
-  isSettingsOpen: boolean;
 }
 
 export function TopBar({
@@ -18,8 +16,6 @@ export function TopBar({
   onSearchSubmit,
   onRemoveHistory,
   onLogoClick,
-  onOpenSettings,
-  isSettingsOpen,
 }: TopBarProps) {
   const [inputValue, setInputValue] = useState(searchQuery);
   const [showDropdown, setShowDropdown] = useState(false);
@@ -72,9 +68,9 @@ export function TopBar({
           onClick={onLogoClick}
           className="flex shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-xl py-1 pr-1 text-left transition-transform duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ytx-accent)] sm:gap-2.5 sm:pr-2"
         >
-          <YtxBrandIcon size={30} />
+          <SonicDashIcon size={30} />
           <span className="font-display text-[19px] font-bold tracking-tight text-[var(--ytx-text)] sm:text-[21px]">
-            YTXTube
+            SonicDash
           </span>
         </button>
 
@@ -150,19 +146,12 @@ export function TopBar({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={onOpenSettings}
-          aria-label="Open Settings"
-          aria-pressed={isSettingsOpen}
-          className={`flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ytx-accent)] ${
-            isSettingsOpen
-              ? 'border-[var(--ytx-accent)] bg-[var(--ytx-accent-soft)] text-[var(--ytx-text)]'
-              : 'border-[var(--ytx-border-strong)] bg-[var(--ytx-surface)] text-[var(--ytx-text)] hover:bg-[var(--ytx-surface-2)]'
-          }`}
-        >
-          <Settings size={18} />
-        </button>
+        <a href="https://github.com/GeraldxDD/SonicDash/releases/latest/download/SonicDash.apk"
+          className="flex shrink-0 items-center gap-1 rounded-full border px-2 py-2 text-xs"
+          aria-label="Descargar app SonicDash para Android">
+          <Download size={16} aria-hidden="true" />
+          <span className="hidden min-[400px]:inline">Descargar app</span>
+        </a>
       </div>
     </header>
   );

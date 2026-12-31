@@ -92,6 +92,8 @@ export interface VideoDetails {
   sponsorSegments: SponsorSegment[];
   playableStreamUrl?: string;
   audioStreamUrl?: string;
+  videoRenditions?: Array<{ url: string; label: string }>;
+  audioRenditions?: Array<{ url: string; label: string }>;
 }
 
 export interface LyricLine {

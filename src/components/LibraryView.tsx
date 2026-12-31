@@ -8,6 +8,7 @@ interface LibraryViewProps {
   subscriptions: SubscribedChannel[];
   playlists: LocalPlaylist[];
   onSelectVideo: (video: VideoItem) => void;
+  onOpenSettings: () => void;
   onClearHistory: () => void;
   onUnsubscribe: (channel: SubscribedChannel) => void;
   onCreatePlaylist: (name: string) => void;
@@ -21,6 +22,7 @@ export function LibraryView({
   subscriptions,
   playlists,
   onSelectVideo,
+  onOpenSettings,
   onClearHistory,
   onUnsubscribe,
   onCreatePlaylist,
@@ -44,6 +46,7 @@ export function LibraryView({
 
   return (
     <div className="mx-auto w-full max-w-[1440px] px-5 pt-5 pb-36 lg:px-8">
+      <button type="button" className="mb-4 rounded-xl border px-3 py-2 text-sm" onClick={onOpenSettings}>Ajustes</button>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl font-bold text-[var(--ytx-text)]">Library</h1>
@@ -93,7 +96,7 @@ export function LibraryView({
           <EmptyCard
             icon={Clock}
             title="No watch history yet"
-            description="Videos and music tracks you watch in YTXTube Desktop appear here automatically."
+            description="Videos and music tracks you watch in SonicDash Desktop appear here automatically."
           />
         ) : (
           <VideoGrid videos={history} onSelectVideo={onSelectVideo} />

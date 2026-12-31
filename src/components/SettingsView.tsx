@@ -23,7 +23,7 @@ import {
   type UserSettings,
 } from '../types';
 import { DonateModal } from './DonateModal';
-import { YtxBrandIcon } from './YtxBrandIcon';
+import { SonicDashIcon } from './SonicDashIcon';
 
 interface SettingsViewProps {
   settings: UserSettings;
@@ -70,11 +70,11 @@ export function SettingsView({
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[var(--ytx-surface-2)]">
-              <YtxBrandIcon size={34} />
+              <SonicDashIcon size={34} />
             </div>
             <div>
               <div className="font-display text-lg font-bold text-[var(--ytx-text)]">
-                YTXTube Web
+                SonicDash Web
               </div>
               <div className="text-sm text-[var(--ytx-text-muted)]">
                 Ad-free playback, synced lyrics &amp; direct HD downloads · No login needed
@@ -449,7 +449,7 @@ export function SettingsView({
             </div>
 
             <a
-              href="https://github.com/Koustubh12345/YTXTube"
+              href="https://github.com/GeraldxDD/SonicDash"
               target="_blank"
               rel="noopener noreferrer"
               className="flex w-full cursor-pointer items-center justify-between p-5 text-left transition-colors hover:bg-[var(--ytx-surface-2)]/60"
@@ -460,10 +460,10 @@ export function SettingsView({
                 </div>
                 <div>
                   <div className="text-sm font-bold text-[var(--ytx-text)]">
-                    YTXTube Open-source
+                    SonicDash Open-source
                   </div>
                   <div className="font-mono-num text-xs text-[var(--ytx-text-muted)]">
-                    github.com/Koustubh12345/YTXTube
+                    github.com/GeraldxDD/SonicDash
                   </div>
                 </div>
               </div>
@@ -485,7 +485,7 @@ export function SettingsView({
                 <div>
                   <div className="text-sm font-bold text-[var(--ytx-text)]">Donate</div>
                   <div className="text-xs text-[var(--ytx-text-muted)]">
-                    Support the developer via UPI QR or direct UPI app
+                    Support the original YTXTube developer via UPI
                   </div>
                 </div>
               </div>
@@ -500,7 +500,7 @@ export function SettingsView({
                 <div>
                   <div className="text-sm font-bold text-[var(--ytx-text)]">Version</div>
                   <div className="font-mono-num text-xs text-[var(--ytx-text-muted)]">
-                    YTXTube Web 2.4.0
+                    SonicDash Web 2.4.0
                   </div>
                 </div>
               </div>

@@ -304,7 +304,17 @@ class PlayerState(private val scope: CoroutineScope) {
     var musicQueue by mutableStateOf<List<VideoItem>>(emptyList())
         private set
 
+    private var favoritesQueue: List<VideoItem>? = null
+
+    fun playFavorites(items: List<VideoItem>, music: Boolean) {
+        val first = items.firstOrNull() ?: return
+        if (music) openMusic(first) else open(first)
+        favoritesQueue = items.drop(1)
+    }
+
     fun open(item: VideoItem, expand: Boolean = true) {
+        favoritesQueue = null
+        StreamSelection.preferLowerAudioBitrate = false
         isMusicMode = false
         AudioOnly.set(false)
         runCatching { applyVideoTrack() }
@@ -324,6 +334,8 @@ class PlayerState(private val scope: CoroutineScope) {
 
     fun openMusicQueue(items: List<VideoItem>, index: Int, expand: Boolean = true) {
         val item = items.getOrNull(index) ?: return
+        favoritesQueue = null
+        StreamSelection.preferLowerAudioBitrate = lowAudioBitrate
         isMusicMode = true
         applyVideoTrack()
         musicQueue = items.drop(index + 1).filter { it.id != item.id }
@@ -352,7 +364,7 @@ class PlayerState(private val scope: CoroutineScope) {
     private fun show(item: VideoItem, startPlayback: Boolean) {
         endHoldSpeed()
         openedAt = android.os.SystemClock.elapsedRealtime()
-        Log.i("YTXTubeTime", "open ${item.id}")
+        Log.i("SonicDashTime", "open ${item.id}")
         if (startPlayback) Net.prewarmMediaConnection()
         current = item
         screenLocked = false
@@ -406,7 +418,7 @@ class PlayerState(private val scope: CoroutineScope) {
         loadJob = scope.launch {
             runCatching { YouTube.details(item.id) }
                 .onSuccess { d ->
-                    Log.i("YTXTubeTime", "details +${android.os.SystemClock.elapsedRealtime() - openedAt}ms")
+                    Log.i("SonicDashTime", "details +${android.os.SystemClock.elapsedRealtime() - openedAt}ms")
                     details = d
                     refreshTracks()
 
@@ -560,6 +572,12 @@ class PlayerState(private val scope: CoroutineScope) {
     ).also { known[media.mediaId] = it }
 
     private fun autoPlayNext() {
+        favoritesQueue?.let { ordered ->
+            val next = ordered.firstOrNull() ?: return
+            if (isMusicMode) openMusic(next, expand = expanded) else open(next, expand = expanded)
+            favoritesQueue = ordered.drop(1)
+            return
+        }
         val curr = current ?: return
         val currId = curr.id
 
@@ -738,6 +756,19 @@ class PlayerState(private val scope: CoroutineScope) {
     
 
 
+
+    var lowAudioBitrate by mutableStateOf(false)
+        private set
+
+    fun toggleAudioBitrate() {
+        lowAudioBitrate = !lowAudioBitrate
+        StreamSelection.preferLowerAudioBitrate = lowAudioBitrate
+        val player = controller ?: return
+        val item = current ?: return
+        val shouldPlay = player.playWhenReady
+        replaceCurrent(player, item, player.currentPosition)
+        player.playWhenReady = shouldPlay
+    }
 
     fun setQuality(height: Int?, preferHdr: Boolean = QualityPreference.hdr) {
         QualityPreference.set(height, preferHdr)
@@ -1124,7 +1155,7 @@ class PlayerState(private val scope: CoroutineScope) {
         }
 
         override fun onRenderedFirstFrame() {
-            Log.i("YTXTubeTime", "first frame +${android.os.SystemClock.elapsedRealtime() - openedAt}ms")
+            Log.i("SonicDashTime", "first frame +${android.os.SystemClock.elapsedRealtime() - openedAt}ms")
             firstFrameRendered = true
         }
 
@@ -1155,7 +1186,7 @@ class PlayerState(private val scope: CoroutineScope) {
     private fun describeFormat(width: Int, height: Int) {
         val tier = qualityTier(width, height)
         if (decodedHeight != tier) {
-            Log.i("YTXTubeTime", "now ${tier}p (${width}×${height}) at +${android.os.SystemClock.elapsedRealtime() - openedAt}ms")
+            Log.i("SonicDashTime", "now ${tier}p (${width}×${height}) at +${android.os.SystemClock.elapsedRealtime() - openedAt}ms")
         }
         decodedHeight = tier
         val formats = controller?.currentTracks?.groups.orEmpty()
@@ -1229,4 +1260,4 @@ enum class PlayerSheet { Quality, Comments, Queue, Settings, Speed, Audio, Subti
 /** How the video surface is fitted into its box. STRETCH distorts to fill (#47). */
 enum class VideoAspectMode { FIT, FILL, STRETCH }
 
-private const val TAG = "YTXTube"
+private const val TAG = "SonicDash"

@@ -184,7 +184,7 @@ fun MusicScreen(
     contentPadding: PaddingValues,
     onOpen: (VideoItem) -> Unit,
     onSearch: () -> Unit,
-    onAccount: () -> Unit,
+    onPlayPersonal: () -> Unit,
     onPlayNext: (VideoItem) -> Unit = {},
     onOpenQueue: (List<VideoItem>, Int) -> Unit = { list, index -> list.getOrNull(index)?.let(onOpen) },
     scrollToTop: Int = 0,
@@ -304,6 +304,7 @@ fun MusicScreen(
                 },
                 onSearchSubmit = { q ->
                     searchQuery = q
+                    SearchHistory.addMusic(context, q)
                     searchLoading = true
                     scope.launch {
                         runCatching {
@@ -478,7 +479,7 @@ fun MusicScreen(
                 CompositionLocalProvider(LocalGlassBackdrop provides headerBackdrop) {
                     MusicScreenHeader(
                         onSearch = { isSearching = true },
-                        onAccount = onAccount,
+                        onPlayPersonal = onPlayPersonal,
                         modifier = Modifier.onSizeChanged { headerHeight = it.height },
                     )
                 }
@@ -506,7 +507,7 @@ fun MusicScreen(
 @Composable
 private fun MusicScreenHeader(
     onSearch: () -> Unit,
-    onAccount: () -> Unit,
+    onPlayPersonal: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val c = MaterialTheme.colorScheme
@@ -538,7 +539,7 @@ private fun MusicScreenHeader(
         }
         Spacer(Modifier.width(10.dp))
         Text(
-            text = "YTX Music",
+            text = "SonicDash Música",
             modifier = Modifier.weight(1f),
             fontFamily = RoundedHeavy,
             fontWeight = FontWeight.Bold,
@@ -550,7 +551,7 @@ private fun MusicScreenHeader(
             IconButton(onClick = onSearch) {
                 Icon(Icons.Rounded.Search, contentDescription = "Music Search", tint = c.onSurface)
             }
-            AccountAction(onClick = onAccount)
+            PillButton("REPRODUCIR", onPlayPersonal)
         }
     }
 }
