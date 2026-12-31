@@ -443,7 +443,7 @@ object YouTube {
 
         is ContentNotAvailableException ->
             if (t.message.orEmpty().contains("member", ignoreCase = true) || t is org.schabi.newpipe.extractor.exceptions.PaidContentException)
-                "This is a members-only video. YTXTube can't play members-only videos yet."
+                "This is a members-only video. SonicDash can't play members-only videos yet."
             else "This video isn't available."
         is ReCaptchaException -> "YouTube is rate-limiting requests right now. Try again in a minute."
         is SessionRejectedException -> "YouTube rejected the session. Sign out and sign in again."
@@ -877,7 +877,19 @@ object StreamSelection {
      * viewer explicitly chooses another track; a stale preference falls back to Original rather
      * than leaving the video silent.
      */
+    @Volatile var preferLowerAudioBitrate = false
+
     fun selectAudio(info: StreamInfo): AudioStream? {
+        val preferred = preferredAudio(info) ?: return null
+        if (!preferLowerAudioBitrate) return preferred
+        return info.audioStreams.asSequence()
+            .filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
+            .filter { it.format == preferred.format && audioTrackKey(it) == audioTrackKey(preferred) }
+            .filter { it.averageBitrate > 0 }
+            .minByOrNull { it.averageBitrate } ?: preferred
+    }
+
+    private fun preferredAudio(info: StreamInfo): AudioStream? {
         val tracks = audioTracks(info)
         if (tracks.isEmpty()) return null
         val wanted = AudioTrackPreference.key

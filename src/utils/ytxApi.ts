@@ -505,6 +505,7 @@ export async function fetchFeedVideos(
     refreshNonce?: number;
     excludeIds?: string[];
     appendPage?: number;
+    noSearchFallback?: boolean;
   } = {}
 ): Promise<VideoItem[]> {
   const profile = loadRecommendationProfile();
@@ -529,9 +530,9 @@ export async function fetchFeedVideos(
         const res = await fetchPipedSearchWithPage(cleanQ, 'videos', false, false, null);
         searchPaginationTokens.set(tokenKey, res.nextpage);
         const filtered = res.items.filter((v) => v.durationSec > 15 && !excludeSet.has(v.id));
-        return filtered.length > 0 ? filtered : FALLBACK_HOME_VIDEOS;
+        return filtered.length > 0 || options.noSearchFallback ? filtered : FALLBACK_HOME_VIDEOS;
       } catch {
-        return FALLBACK_HOME_VIDEOS;
+        return options.noSearchFallback ? [] : FALLBACK_HOME_VIDEOS;
       }
     }
 
@@ -679,7 +680,7 @@ export async function fetchShortsFeed(
   });
 }
 
-export async function fetchMusicFeed(query: string): Promise<VideoItem[]> {
+export async function fetchMusicFeed(query: string, noFallback = false): Promise<VideoItem[]> {
   const backendData = await tryBackendJson<{ items?: VideoItem[] }>(
     `/api/music?q=${encodeURIComponent(query)}`
   );
@@ -692,7 +693,7 @@ export async function fetchMusicFeed(query: string): Promise<VideoItem[]> {
   } catch {
 
   }
-  return FALLBACK_MUSIC_TRACKS;
+  return noFallback ? [] : FALLBACK_MUSIC_TRACKS;
 }
 
 interface PipedCommentRaw {
@@ -888,6 +889,8 @@ export async function fetchVideoDetails(
   let related: VideoItem[] = [];
   let playableStreamUrl: string | undefined;
   let audioStreamUrl: string | undefined;
+  let audioRenditions: VideoDetails['audioRenditions'];
+  let videoRenditions: VideoDetails['videoRenditions'];
 
   const [streamsRes, searchMatchRes, votesData] = await Promise.all([
     racePipedJson<Record<string, unknown>>(`/streams/${encodeURIComponent(videoId)}`, 6000)
@@ -934,11 +937,17 @@ export async function fetchVideoDetails(
       (s) => !s.videoOnly && s.url && s.url.includes('proxy.piped')
     );
     if (proxiedMp4?.url) playableStreamUrl = proxiedMp4.url;
+    videoRenditions = (data.videoStreams || []).flatMap(({ url, quality, videoOnly }) =>
+      !videoOnly && url && quality && url.includes('proxy.piped') ? [{ url, label: quality }] : []
+    );
 
     const proxiedAudio = (data.audioStreams || []).find(
       (s) => s.url && s.url.includes('proxy.piped')
     );
     if (proxiedAudio?.url) audioStreamUrl = proxiedAudio.url;
+    audioRenditions = (data.audioStreams || []).flatMap(({ url, quality }) =>
+      url && quality && url.includes('proxy.piped') ? [{ url, label: quality }] : []
+    );
 
     if (Array.isArray(data.relatedStreams)) {
       related = data.relatedStreams
@@ -1076,6 +1085,8 @@ export async function fetchVideoDetails(
     sponsorSegments,
     playableStreamUrl,
     audioStreamUrl,
+    audioRenditions,
+    videoRenditions,
   };
 }
 

@@ -18,6 +18,18 @@ object SearchHistory {
     var queries by mutableStateOf<List<String>>(emptyList())
         private set
 
+    val musicQueries: List<String>
+        get() = prefs?.getString("music_queries", null).orEmpty().lineSequence()
+            .map(String::trim).filter(String::isNotEmpty).take(MAX_HISTORY).toList()
+
+    fun addMusic(context: Context, query: String) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return
+        init(context)
+        val updated = (listOf(clean) + musicQueries.filterNot { it.equals(clean, ignoreCase = true) }).take(MAX_HISTORY)
+        prefs?.edit()?.putString("music_queries", updated.joinToString("\n"))?.apply()
+    }
+
     fun init(context: Context) {
         if (prefs == null) {
             prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -49,6 +61,6 @@ object SearchHistory {
 
     fun clear() {
         queries = emptyList()
-        prefs?.edit()?.remove(KEY_HISTORY)?.apply()
+        prefs?.edit()?.remove(KEY_HISTORY)?.remove("music_queries")?.apply()
     }
 }

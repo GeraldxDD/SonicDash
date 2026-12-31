@@ -27,7 +27,7 @@ export class ErrorBoundary extends React.Component<
       return (
         <div className="flex min-h-screen flex-col items-center justify-center bg-[var(--ytx-bg)] px-6 text-center text-[var(--ytx-text)]">
           <div className="kyant-glass-sheet max-w-sm rounded-[28px] p-6">
-            <h1 className="font-display text-xl font-bold">YTXTube recovered from an issue</h1>
+            <h1 className="font-display text-xl font-bold">SonicDash recovered from an issue</h1>
             <p className="mt-2 text-sm text-[var(--ytx-text-muted)]">
               Tap reload to jump right back into ad-free videos, Shorts, and Music.
             </p>
@@ -38,7 +38,7 @@ export class ErrorBoundary extends React.Component<
               style={{ backgroundColor: 'var(--ytx-accent)' }}
             >
               <RefreshCw size={15} />
-              <span>Reload YTXTube</span>
+              <span>Reload SonicDash</span>
             </button>
           </div>
         </div>

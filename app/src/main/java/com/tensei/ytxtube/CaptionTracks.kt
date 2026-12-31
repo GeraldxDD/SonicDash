@@ -23,7 +23,7 @@ data class CaptionTrack(
 )
 
 object CaptionTracks {
-    private const val TAG = "YTXTubeCaptions"
+    private const val TAG = "SonicDashCaptions"
     private const val MAX_AGE_MS = 3 * 60 * 60 * 1000L
 
     private class Entry(val tracks: List<CaptionTrack>, val at: Long)

@@ -262,8 +262,8 @@ export function HomeView({
                         e.stopPropagation();
                         onPlayAsMusic(video);
                       }}
-                      aria-label={`Play ${video.title} in YTX Music`}
-                      title="Open in YTX Music with Lyrics"
+                      aria-label={`Play ${video.title} in SonicDash Música`}
+                      title="Open in SonicDash Música with Lyrics"
                       className="kyant-glass-orb flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-white"
                     >
                       <Music size={14} />

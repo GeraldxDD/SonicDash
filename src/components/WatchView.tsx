@@ -1,3 +1,5 @@
+import { PlaybackSound } from './PlaybackSound';
+import { claimMediaSession, pauseMediaSession, releaseMediaSession } from '../utils/mediaSession';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
@@ -51,12 +53,14 @@ interface WatchViewProps {
   isWatchLater: boolean;
   initialStreamUrl?: string;
   initialResumeTime?: number;
+  initialShouldPlay?: boolean;
   onMinimize: (handoff: {
     currentTime: number;
     duration: number;
     isPlaying: boolean;
     streamUrl?: string;
   }) => void;
+  onAutoNext: (related?: VideoItem) => boolean;
   onStreamReady?: (url: string, quality: string) => void;
   onSelectVideo: (video: VideoItem) => void;
   onOpenDownload: () => void;
@@ -88,7 +92,9 @@ export function WatchView({
   isWatchLater,
   initialStreamUrl,
   initialResumeTime,
+  initialShouldPlay = true,
   onMinimize,
+  onAutoNext,
   onStreamReady,
   onSelectVideo,
   onOpenDownload,
@@ -107,6 +113,7 @@ export function WatchView({
   const prevSpeedRef = useRef<number>(settings.defaultSpeed || 1);
   const lastTapRef = useRef<{ time: number; side: 'left' | 'center' | 'right' }>({ time: 0, side: 'center' });
 
+  const shouldPlayRef = useRef(initialShouldPlay);
   const pendingResumeTimeRef = useRef<number | null>(
     initialResumeTime && initialResumeTime > 0 ? initialResumeTime : null
   );
@@ -118,7 +125,7 @@ export function WatchView({
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(initialResumeTime || 0);
   const [duration, setDuration] = useState(video.durationSec || 0);
-  const [volume, setVolume] = useState(0.9);
+  const [volume, setVolume] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
   const [speed, setSpeed] = useState(settings.defaultSpeed || 1);
   const [isHolding2x, setIsHolding2x] = useState(false);
@@ -135,6 +142,10 @@ export function WatchView({
   const [showSettingsSheet, setShowSettingsSheet] = useState(false);
   const [seekRipple, setSeekRipple] = useState<{ side: 'left' | 'right'; key: number } | null>(null);
   const [selectedStreamUrl, setSelectedStreamUrl] = useState<string | undefined>(initialStreamUrl);
+  useEffect(() => {
+    const element = videoRef.current;
+    return () => releaseMediaSession(element);
+  }, [selectedStreamUrl, engine]);
   const [selectedQualityLabel, setSelectedQualityLabel] = useState<string>('HD');
   const [showFullDesc, setShowFullDesc] = useState(false);
   const [sponsorSkippedNotice, setSponsorSkippedNotice] = useState<string | null>(null);
@@ -147,6 +158,7 @@ export function WatchView({
   const loadingMoreRelatedRef = useRef(false);
 
   useEffect(() => {
+    shouldPlayRef.current = initialShouldPlay;
     pendingResumeTimeRef.current =
       initialResumeTime && initialResumeTime > 0 ? initialResumeTime : null;
     setEngine(initialStreamUrl ? 'native' : 'loading');
@@ -165,7 +177,7 @@ export function WatchView({
     setShowQualityMenu(false);
     setIsLocked(false);
     setShowControls(true);
-  }, [video.id, video.durationSec, initialStreamUrl, initialResumeTime]);
+  }, [video.id]);
 
   useEffect(() => {
     if (details && details.video.id === video.id) {
@@ -185,7 +197,8 @@ export function WatchView({
 
       if (details?.playableStreamUrl && !details.playableStreamUrl.includes('googlevideo.com')) {
         const firstProg = details.progressiveFormats[0];
-        const qLabel = firstProg ? firstProg.qualityLabel : '720p';
+        const qLabel = details.videoRenditions?.find((entry) => entry.url === details.playableStreamUrl)?.label
+          || firstProg?.qualityLabel || 'Auto';
         setSelectedStreamUrl(details.playableStreamUrl);
         setSelectedQualityLabel(qLabel);
         setEngine('native');
@@ -478,38 +491,33 @@ export function WatchView({
     setShowSpeedMenu(false);
   };
 
-  const handleSelectDirectFormat = (itag: number, label: string) => {
-    const time = currentTime;
-    setSelectedStreamUrl(`/api/stream?videoId=${activeVideo.id}&itag=${itag}`);
-    setSelectedQualityLabel(label);
-    setEngine('native');
+  const handleSelectVideoRendition = (url: string, label: string) => {
+    if (selectedStreamUrl !== url) {
+      pendingResumeTimeRef.current = videoRef.current?.currentTime ?? currentTime;
+      shouldPlayRef.current = videoRef.current ? !videoRef.current.paused : isPlaying;
+      setSelectedStreamUrl(url);
+      setSelectedQualityLabel(label);
+      setEngine('native');
+    }
     setShowQualityMenu(false);
     setShowSettingsSheet(false);
-    window.setTimeout(() => {
-      if (videoRef.current) videoRef.current.currentTime = time;
-    }, 250);
   };
 
+  const qualityRequest = useRef(0);
+  useEffect(() => () => { qualityRequest.current++; }, [video.id]);
+
   const handleSelectAdFreeQuality = async (height: number) => {
-    const resumeAt = currentTime;
+    const request = ++qualityRequest.current;
     setShowQualityMenu(false);
     setShowSettingsSheet(false);
-    setEngine('loading');
-    let resolved = await resolveAdFreeDirectStream(activeVideo.id, { isAudio: false, height });
-    if (!resolved?.downloadUrl) {
-      await new Promise((resolve) => {
-        window.setTimeout(resolve, 1500);
-      });
-      resolved = await resolveAdFreeDirectStream(activeVideo.id, { isAudio: false, height });
-    }
-    if (resolved?.downloadUrl) {
-      if (resumeAt > 1) pendingResumeTimeRef.current = resumeAt;
-      setSelectedStreamUrl(resolved.downloadUrl);
-      setSelectedQualityLabel(resolved.qualityLabel || `${height}p`);
-      setEngine('native');
-    } else {
-      setEngine(selectedStreamUrl ? 'native' : 'unavailable');
-    }
+    const resolved = await resolveAdFreeDirectStream(activeVideo.id, { isAudio: false, height });
+    if (qualityRequest.current !== request || !resolved?.downloadUrl) return;
+    if (resolved.downloadUrl === selectedStreamUrl) return;
+    pendingResumeTimeRef.current = videoRef.current?.currentTime ?? currentTime;
+    shouldPlayRef.current = videoRef.current ? !videoRef.current.paused : isPlaying;
+    setSelectedStreamUrl(resolved.downloadUrl);
+    setSelectedQualityLabel(resolved.qualityLabel || `${height}p`);
+    setEngine('native');
   };
 
   const handleLoadMoreComments = async () => {
@@ -654,22 +662,26 @@ export function WatchView({
 
               {engine === 'native' && selectedStreamUrl && (
                 <video
+                  key={selectedStreamUrl}
                   ref={videoRef}
                   src={selectedStreamUrl}
                   poster={activeVideo.thumbnail}
-                  autoPlay
                   playsInline
                   loop={loopEnabled}
                   muted={isMuted}
-                  onPlay={() => {
+                  onPlay={(event) => {
+                    claimMediaSession(event.currentTarget, activeVideo);
                     if (stallTimerRef.current) window.clearTimeout(stallTimerRef.current);
+                    shouldPlayRef.current = true;
                     setIsPlaying(true);
                     if (hideControlsTimer.current) window.clearTimeout(hideControlsTimer.current);
                     hideControlsTimer.current = window.setTimeout(() => {
                       setShowControls(false);
                     }, 3000);
                   }}
-                  onPause={() => {
+                  onPause={(event) => {
+                    pauseMediaSession(event.currentTarget);
+                    shouldPlayRef.current = false;
                     setIsPlaying(false);
                     setShowControls(true);
                   }}
@@ -682,16 +694,14 @@ export function WatchView({
                     el.volume = volume;
                     el.playbackRate = speed;
                     if (el.duration && Number.isFinite(el.duration)) setDuration(el.duration);
-                    if (pendingResumeTimeRef.current !== null && pendingResumeTimeRef.current > 0) {
+                    if (pendingResumeTimeRef.current !== null) {
                       el.currentTime = pendingResumeTimeRef.current;
                       pendingResumeTimeRef.current = null;
-                      el.play().catch(() => {});
                     }
+                    if (shouldPlayRef.current) void el.play().catch(() => {});
                   }}
                   onEnded={() => {
-                    if (!loopEnabled && settings.autoplayEnabled && relatedVideos[0]) {
-                      onSelectVideo(relatedVideos[0]);
-                    } else {
+                    if (loopEnabled || !settings.autoplayEnabled || !onAutoNext(relatedVideos[0])) {
                       setIsPlaying(false);
                     }
                   }}
@@ -724,7 +734,7 @@ export function WatchView({
                       Ad-free direct video stream is busy
                     </p>
                     <p className="mt-1 text-xs text-[var(--ytx-text-muted)]">
-                      YTXTube never falls back to YouTube&apos;s ad player. Retry the direct stream or listen ad-free in YTX Music.
+                      SonicDash never falls back to YouTube&apos;s ad player. Retry the direct stream or listen ad-free in SonicDash Música.
                     </p>
                     <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
                       <button
@@ -1052,14 +1062,21 @@ export function WatchView({
                                 <button
                                   key={f.itag}
                                   type="button"
-                                  onClick={() => handleSelectDirectFormat(f.itag, f.qualityLabel)}
+                                  onClick={() => handleSelectVideoRendition(`/api/stream?videoId=${encodeURIComponent(activeVideo.id)}&itag=${f.itag}`, f.qualityLabel)}
                                   className="flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-1.5 text-xs font-semibold text-[var(--ytx-text)] hover:bg-[var(--ytx-surface-2)]"
                                 >
                                   <span>{f.qualityLabel} Direct</span>
                                   <span className="text-[10px] text-[var(--ytx-text-muted)]">{f.container}</span>
                                 </button>
                               ))}
-                              {[1080, 720, 480, 360].map((h) => {
+                              {(details?.videoRenditions || []).map(({ url, label }) => (
+                                <button key={url} type="button" aria-pressed={url === selectedStreamUrl}
+                                  onClick={() => handleSelectVideoRendition(url, label)}
+                                  className="flex w-full items-center justify-between rounded-xl px-3 py-1.5 text-xs font-semibold hover:bg-[var(--ytx-surface-2)]">
+                                  {label} {url === selectedStreamUrl && <Check size={12} />}
+                                </button>
+                              ))}
+                              {!details?.videoRenditions?.length && !details?.progressiveFormats.length && [1080, 720, 480, 360].map((h) => {
                                 const label = `${h}p`;
                                 const active = selectedQualityLabel === label;
                                 return (
@@ -1245,6 +1262,8 @@ export function WatchView({
                 {showFullDesc ? 'Show less' : '...more'}
               </button>
             </div>
+
+            <PlaybackSound media={videoRef} url={engine === 'native' ? selectedStreamUrl : undefined} />
 
             {showFullDesc && (
               <div className="mt-3 rounded-2xl border border-[var(--ytx-border)] bg-[var(--ytx-surface)] p-4 text-sm leading-relaxed text-[var(--ytx-text-muted)]">

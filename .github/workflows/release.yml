@@ -1,64 +1,64 @@
-name: Build & Release
+name: Publicar SonicDash para Android
 
 on:
   push:
-    tags:
-      - 'v*'
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v4
         with:
-          distribution: 'temurin'
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
           java-version: '21'
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v4
         with:
           validate-wrappers: false
-
-      - name: Grant Execute Permission for Gradlew
-        run: chmod +x gradlew
-
-      - name: Build Release APK
-        run: ./gradlew :app:assembleRelease --stacktrace
-
-      - name: Prepare APK Artifact
-        run: cp app/build/outputs/apk/release/app-release.apk YTXTube.apk
-
-      - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
+      - uses: android-actions/setup-android@v4
         with:
-          name: YTXTube
-          path: YTXTube.apk
-
-      - name: Set Release Title
-        id: release_title
-        if: startsWith(github.ref, 'refs/tags/')
-        run: echo "title=YTXTube ${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
-
-      - name: Create GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          name: ${{ steps.release_title.outputs.title }}
-          files: YTXTube.apk
-          body: |
-            • Fixed Shorts — plays instantly, no stopping.
-            • Fixed downloads and merging — faster, with proper resume.
-            • Fixed History, Subscriptions and Comments.
-            • Fixed TV remote, Library and player issues.
-          draft: false
-          prerelease: false
+          packages: 'platforms;android-37.0 build-tools;36.0.0 platform-tools'
+      - name: Compilar, firmar y verificar la APK
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SONICDASH_KEYSTORE_BASE64: ${{ secrets.SONICDASH_KEYSTORE_BASE64 }}
+          SONICDASH_KEYSTORE_PASSWORD: ${{ secrets.SONICDASH_KEYSTORE_PASSWORD }}
+          SONICDASH_KEY_ALIAS: ${{ secrets.SONICDASH_KEY_ALIAS }}
+          SONICDASH_KEY_PASSWORD: ${{ secrets.SONICDASH_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${SONICDASH_KEYSTORE_BASE64:?Falta configurar la clave de firma de SonicDash}"
+          umask 077
+          keyfile="$(mktemp)"
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$SONICDASH_KEYSTORE_BASE64" | base64 --decode > "$keyfile"
+          SONICDASH_KEYSTORE="$keyfile" ./gradlew --no-daemon --max-workers=2 :app:assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk SonicDash.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify SonicDash.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SonicDash
+          path: SonicDash.apk
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: SonicDash
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: SonicDash.apk
+          fail_on_unmatched_files: true
+          generate_release_notes: true

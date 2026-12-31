@@ -190,7 +190,7 @@ async function startServer() {
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, app: 'YTXTube Desktop', version: '2.2.0' });
+    res.json({ ok: true, app: 'SonicDash', version: '2.2.0' });
   });
 
   app.post('/api/account/connect-youtube', async (req, res) => {
@@ -396,7 +396,7 @@ async function startServer() {
     const rawContainer = String(body.container || 'MP4').toUpperCase();
     const container = ['MP4', 'WEBM', 'M4A'].includes(rawContainer) ? rawContainer : 'MP4';
     const mediaType = body.mediaType === 'music' || container === 'M4A' ? 'music' : 'video';
-    const rawTitle = String(body.title || `YTXTube-${videoId}`);
+    const rawTitle = String(body.title || `SonicDash-${videoId}`);
     const qualityLabel = String(body.qualityLabel || '720p').slice(0, 24);
     const id = crypto.randomUUID();
 
@@ -568,11 +568,11 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`YTXTube Desktop server running at http://localhost:${PORT}`);
+    console.log(`SonicDash server running at http://localhost:${PORT}`);
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start YTXTube Desktop server:', err);
+  console.error('Failed to start SonicDash server:', err);
   process.exit(1);
 });

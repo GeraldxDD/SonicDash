@@ -182,7 +182,7 @@ fun HomeScreen(
     onOpen: (VideoItem) -> Unit,
     onSearch: () -> Unit,
     onSignIn: () -> Unit,
-    onAccount: () -> Unit,
+    onPlayPersonal: () -> Unit,
     onOpenShorts: (VideoItem) -> Unit = {},
     scrollToTop: Int = 0,
 ) {
@@ -223,7 +223,10 @@ fun HomeScreen(
         resetKey = scrollToTop to (lib.home.generation to activeFilter),
         header = {
             Column(Modifier.fillMaxWidth()) {
-                ScreenHeader(title = "YTXTube", brandMark = true) { HeaderActions(onSearch, onAccount) }
+                ScreenHeader(title = "SonicDash", brandMark = true) {
+                    CircleAction(Icons.Rounded.Search, "Buscar", onSearch)
+                }
+                Row(Modifier.padding(horizontal = 16.dp)) { PillButton("REPRODUCIR", onPlayPersonal) }
                 HomeFilterChips(selected = activeFilter, onSelect = { activeFilter = it })
             }
         },
@@ -789,7 +792,7 @@ fun LibraryScreen(
             item(key = "playlistsTitle") { SectionTitle("Playlists") }
             // Playlists sit right under History so the cards are always
             // visible without scrolling past Subscriptions. The old pinned
-            // "YTX Music Downloads" entry stays gone; local on-device
+            // "SonicDash Música Downloads" entry stays gone; local on-device
             // playlists join the account ones, deduped by id.
             val pinned = listOf(
                 PlaylistRef("WL", "Watch later", null, null),

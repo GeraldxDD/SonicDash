@@ -654,7 +654,7 @@ fun VideoContent(
                     if (pip?.supported == true) {
                         GlassButton(Icons.Rounded.PictureInPictureAlt, "Picture-in-picture", enabled, size = 32.dp, iconSize = 18.dp, backdrop = videoBackdrop) {
                             controlsVisible = false
-                            if (!pip.enter(state.videoAspect)) state.actionMessage = "Picture-in-picture is turned off for YTXTube in Settings."
+                            if (!pip.enter(state.videoAspect)) state.actionMessage = "Picture-in-picture is turned off for SonicDash in Settings."
                         }
                         Spacer(Modifier.width(10.dp))
                     }
@@ -1290,6 +1290,14 @@ fun PlayerSettingsSheet(state: PlayerState, backdrop: Backdrop, onDismiss: () ->
                     .verticalScroll(rememberScrollState()),
             ) {
 
+                if (state.isMusicMode) {
+                    PlayerSettingItem(
+                        icon = Icons.Rounded.HighQuality,
+                        title = "Calidad de audio",
+                        value = if (state.lowAudioBitrate) "Ahorro de datos" else "Alta",
+                        onClick = { state.toggleAudioBitrate() },
+                    )
+                } else {
                 val qualityText = (state.decodedHeight?.let { "${it}p" } ?: state.details?.quality) ?: "Auto"
                 PlayerSettingItem(
                     icon = Icons.Rounded.HighQuality,
@@ -1301,6 +1309,9 @@ fun PlayerSettingsSheet(state: PlayerState, backdrop: Backdrop, onDismiss: () ->
                     }
                 )
 
+
+                }
+                PlaybackSoundOptions()
 
                 PlayerSettingItem(
                     icon = Icons.Rounded.Speed,

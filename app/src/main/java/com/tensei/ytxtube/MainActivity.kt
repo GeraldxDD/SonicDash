@@ -161,7 +161,7 @@ class MainActivity : ComponentActivity() {
         ) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-        setContent { YtxTubeTheme { YtxTubeApp() } }
+        setContent { YtxTubeTheme { SonicDashApp() } }
     }
 
     override fun onResume() {
@@ -277,7 +277,7 @@ private val MiniWidth = 368.dp
 private val MiniGap = 8.dp
 
 @Composable
-fun YtxTubeApp() {
+fun SonicDashApp() {
     val c = MaterialTheme.colorScheme
     val player = rememberPlayerState()
     val scope = rememberCoroutineScope()
@@ -291,6 +291,32 @@ fun YtxTubeApp() {
     var openAllSubscriptions by remember { mutableStateOf(false) }
     var openSearch by remember { mutableStateOf(false) }
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
+    var smartStarting by remember { mutableStateOf(false) }
+    fun playPersonal(music: Boolean) {
+        if (smartStarting) return
+        smartStarting = true
+        SearchHistory.init(YTXTubeApplication.appContext)
+        WatchHistory.load()
+        RecentMusic.load()
+        val searches = if (music) SearchHistory.musicQueries.ifEmpty { SearchHistory.queries.take(1) }
+            else SearchHistory.queries
+        val query = searches.firstOrNull().orEmpty()
+        scope.launch {
+            try {
+                val history = if (music) RecentMusic.items else
+                    WatchHistory.videos.filterNot { it.isShort || RecentMusic.items.any { track -> track.id == it.id } }
+                val results = if (query.isBlank()) emptyList() else runCatching {
+                    if (music) YouTube.searchMusic(query) else YouTube.search(query)
+                }.getOrDefault(emptyList())
+                val queue = rankPersonalPlayback(results, history, searches)
+                if (queue.isEmpty()) android.widget.Toast.makeText(
+                    YTXTubeApplication.appContext, "Busca o reproduce algo primero.", android.widget.Toast.LENGTH_SHORT,
+                ).show() else player.playFavorites(queue, music)
+            } finally {
+                smartStarting = false
+            }
+        }
+    }
     var isShortsCommentsOpen by remember { mutableStateOf(false) }
 
 
@@ -684,13 +710,13 @@ fun YtxTubeApp() {
             when (t) {
                 Tab.Home -> HomeScreen(
                     lib, contentPadding, onOpen = player::open, onSearch = { openSearch = true },
-                    onSignIn = { signingIn = true }, onAccount = { openSettings = true },
+                    onSignIn = { signingIn = true }, onPlayPersonal = { playPersonal(false) },
                     onOpenShorts = { item -> shortsEntry = item },
                     scrollToTop = scrollToTop[Tab.Home] ?: 0,
                 )
                 Tab.Music -> MusicScreen(
                     lib, contentPadding, onOpen = player::openMusic, onSearch = { openSearch = true },
-                    onAccount = { openSettings = true },
+                    onPlayPersonal = { playPersonal(true) },
                     onPlayNext = player::playNextMusic,
                     onOpenQueue = { items, index -> player.openMusicQueue(items, index) },
                     scrollToTop = scrollToTop[Tab.Music] ?: 0,

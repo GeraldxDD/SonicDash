@@ -1,3 +1,4 @@
+import { claimMediaSession, pauseMediaSession, releaseMediaSession } from '../utils/mediaSession';
 import { useEffect, useRef } from 'react';
 import { motion } from 'motion/react';
 import { GripVertical, Loader2, Maximize2, Pause, Play, SkipForward, X } from 'lucide-react';
@@ -53,6 +54,11 @@ export function MiniPlayerBar({
     }
   }, [isMusicMode, isPlaying, streamUrl]);
 
+  useEffect(() => {
+    const element = miniVideoRef.current;
+    return () => releaseMediaSession(element);
+  }, [isMusicMode, streamUrl, styleMode, video.id]);
+
   const handleToggleMiniPlay = () => {
     const nextPlaying = !isPlaying;
     if (!isMusicMode && miniVideoRef.current && streamUrl) {
@@ -91,7 +97,8 @@ export function MiniPlayerBar({
               el.play().catch(() => {});
             }
           }}
-          onPlay={() => {
+          onPlay={(event) => {
+            claimMediaSession(event.currentTarget, video);
             const el = miniVideoRef.current;
             onVideoStateSync?.({
               isPlaying: true,
@@ -99,7 +106,8 @@ export function MiniPlayerBar({
               duration: el?.duration || video.durationSec || 0,
             });
           }}
-          onPause={() => {
+          onPause={(event) => {
+            pauseMediaSession(event.currentTarget);
             const el = miniVideoRef.current;
             onVideoStateSync?.({
               isPlaying: false,
