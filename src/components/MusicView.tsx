@@ -1,3 +1,4 @@
+import { ArtistReferences } from './ArtistReferences';
 import { useSwipeToMini } from '../hooks/useSwipeToMini';
 import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
@@ -158,6 +159,7 @@ export function MusicView({
         ))}
       </div>
 
+      {currentTrack && !collapsed && <ArtistReferences item={currentTrack} music onOpen={onSelectTrack} />}
       {activeTrack && !collapsed && (
         <section className="relative mb-10 overflow-hidden rounded-[30px] border border-[var(--ytx-border-strong)] bg-[#141214] p-6 text-white shadow-2xl lg:p-8">
 

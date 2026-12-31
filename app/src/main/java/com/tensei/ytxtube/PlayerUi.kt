@@ -187,20 +187,6 @@ fun PlayerScreen(
     val c = MaterialTheme.colorScheme
     val item = state.current ?: return
     val isLiveStream = state.details?.item?.isLive == true || item.isLive
-    LaunchedEffect(state.sheet, item.id, isLiveStream) {
-        if (state.sheet == PlayerSheet.Comments && isLiveStream) {
-            val channelHint = state.details?.item?.channelUrl?.substringAfterLast('/')?.takeIf { it.startsWith("UC") }
-                ?: state.accountState?.channelId
-            state.liveChat.start(item.id, channelHint)
-        } else {
-            state.liveChat.stop()
-        }
-    }
-    DisposableEffect(Unit) {
-        onDispose { state.liveChat.stop() }
-    }
-
-
     val interactive = state.expanded || morph.dragging
     val showDetails by remember { derivedStateOf { state.expanded || morph.dragging || morph.progress.value > DetailsFadeStart } }
     val details = state.details
@@ -437,26 +423,7 @@ fun PlayerScreen(
         }
 
 
-        if (state.sheet == PlayerSheet.Comments) {
-            val detailItem = state.details?.item
-            if (isLiveStream) {
-                LiveChatPanel(
-                    state.liveChat,
-                    onSignIn = onSignIn,
-                    onClose = { state.sheet = null },
-                )
-            } else {
-                val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
-                val videoBottom = top + top + (screenW - StageSideGap * 2) / state.stageAspect
-                CommentsPanel(
-                    state.comments,
-                    partialTop = videoBottom + 10.dp,
-                    onClose = { state.sheet = null },
-                    creatorAvatar = detailItem?.avatar,
-                    creatorName = detailItem?.channel.orEmpty(),
-                )
-            }
-        }
+
     }
 }
 
@@ -1158,6 +1125,7 @@ fun BitChordMusicPlayer(
     val c = MaterialTheme.colorScheme
     val item = state.current ?: return
     val context = LocalContext.current
+    var showArtist by remember(item.id) { mutableStateOf(false) }
     var showTrackMenu by remember(item.id) { mutableStateOf(false) }
     var showLyrics by remember(item.id) { mutableStateOf(false) }
     var lyrics by remember(item.id) { mutableStateOf<LyricsDoc?>(null) }
@@ -1256,6 +1224,9 @@ fun BitChordMusicPlayer(
                 }
                 IconButton(onClick = { state.sheet = PlayerSheet.Settings }) {
                     Icon(Icons.Rounded.HighQuality, contentDescription = "Calidad y sonido")
+                }
+                IconButton(onClick = { showArtist = true }) {
+                    Icon(Icons.Rounded.QueueMusic, contentDescription = "Más del artista")
                 }
                 IconButton(onClick = { showTrackMenu = true }) {
                     Icon(
@@ -1543,6 +1514,11 @@ fun BitChordMusicPlayer(
                 }
             }
         }
+    }
+
+    if (showArtist) {
+        ArtistReferencesSheet(state.details?.item ?: item, state.details?.related.orEmpty(), true,
+            onClose = { showArtist = false }, onOpen = { showArtist = false; state.openMusic(it) })
     }
 
     if (showTrackMenu) {
@@ -2020,10 +1996,6 @@ private fun VideoDetailsBlock(
         }
         PlayerActions(state)
         QueueCard(state, onOpen = { state.sheet = PlayerSheet.Queue })
-        CommentsCard(
-            state.comments,
-            onOpen = { state.sheet = PlayerSheet.Comments },
-            live = isLiveStream,
-        )
+        ArtistReferences(details?.item ?: item, details?.related.orEmpty(), false) { state.open(it) }
     }
 }

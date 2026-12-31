@@ -252,8 +252,8 @@ async function tryPipedProxyStream(
   return null;
 }
 
-function getCachedAnyVideoStream(videoId: string): ClientDownloadResult | null {
-  for (const q of ['720', '480', '360', '1080']) {
+function getCachedAnyVideoStream(videoId: string, lower = false): ClientDownloadResult | null {
+  for (const q of lower ? ['360'] : ['720', '480', '360', '1080']) {
     const c = resolvedCache.get(`${videoId}:${q}`);
     if (c && c.expiresAt > Date.now()) return c.result;
   }
@@ -295,11 +295,12 @@ export async function resolveInstantAdFreeStream(
     onHdUpgrade?: (hd: ClientDownloadResult) => void;
   } = {}
 ): Promise<ClientDownloadResult | null> {
-  const cachedHd = resolvedCache.get(`${videoId}:720`);
+  const lower = (options.preferredHeight ?? 720) <= 360;
+  const cachedHd = lower ? undefined : resolvedCache.get(`${videoId}:720`);
   if (cachedHd && cachedHd.expiresAt > Date.now()) {
     return cachedHd.result;
   }
-  const cachedAny = getCachedAnyVideoStream(videoId);
+  const cachedAny = getCachedAnyVideoStream(videoId, lower);
   if (cachedAny) {
 
     if (cachedAny.qualityLabel === '360p' && options.onHdUpgrade) {
@@ -336,6 +337,8 @@ export async function resolveInstantAdFreeStream(
       return res;
     });
 
+    if (lower) return fastPromise;
+
     hdHolder.promise = requestSaveTubeQuality(
       info,
       false,
@@ -351,17 +354,7 @@ export async function resolveInstantAdFreeStream(
       return res;
     });
 
-    const first = await firstResolved([fastPromise, hdHolder.promise]);
-    if (first && first.qualityLabel === '360p') {
-      const hd = await Promise.race([
-        hdHolder.promise,
-        new Promise<null>((resolve) => {
-          window.setTimeout(() => resolve(null), 1600);
-        }),
-      ]);
-      if (hd) return hd;
-    }
-    return first;
+    return firstResolved([fastPromise, hdHolder.promise]);
   })();
 
   const firstWinner = await firstResolved([pipedPromise, savetubePromise]);

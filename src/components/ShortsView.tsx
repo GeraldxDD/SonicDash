@@ -1,10 +1,11 @@
+import { ArtistReferences } from './ArtistReferences';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
   Download,
   Loader2,
-  MessageSquare,
+  ListMusic,
   Music2,
   Pause,
   Play,
@@ -16,10 +17,9 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import type { CommentItem, VideoItem } from '../types';
+import type { VideoItem } from '../types';
 import { prefetchAdFreeStream, resolveInstantAdFreeStream } from '../utils/clientDownloader';
 import { recordWatchInteraction } from '../utils/recommendationEngine';
-import { fetchVideoComments } from '../utils/ytxApi';
 
 interface ShortsViewProps {
   shorts: VideoItem[];
@@ -34,6 +34,7 @@ interface ShortsViewProps {
   onToggleLike: (video: VideoItem) => void;
   onToggleDislike: (videoId: string) => void;
   onToggleSubscribe: (video: VideoItem) => void;
+  onOpenRelated: (video: VideoItem) => void;
   onDownloadShort: (video: VideoItem) => void;
 }
 
@@ -50,6 +51,7 @@ export function ShortsView({
   onToggleLike,
   onToggleDislike,
   onToggleSubscribe,
+  onOpenRelated,
   onDownloadShort,
 }: ShortsViewProps) {
   const scrollerRef = useRef<HTMLDivElement | null>(null);
@@ -58,9 +60,6 @@ export function ShortsView({
   const [muted, setMuted] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [commentsVideo, setCommentsVideo] = useState<VideoItem | null>(null);
-  const [commentsList, setCommentsList] = useState<CommentItem[]>([]);
-  const [commentsNext, setCommentsNext] = useState<string | null>(null);
-  const [loadingComments, setLoadingComments] = useState(false);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -146,34 +145,6 @@ export function ShortsView({
     return () => window.removeEventListener('keydown', onKey);
   }, [activeIndex, commentsVideo, scrollToIndex]);
 
-  const handleOpenComments = async (video: VideoItem) => {
-    setCommentsVideo(video);
-    setCommentsList([]);
-    setCommentsNext(null);
-    setLoadingComments(true);
-    try {
-      const res = await fetchVideoComments(video.id);
-      setCommentsList(res.comments);
-      setCommentsNext(res.nextpage);
-    } finally {
-      setLoadingComments(false);
-    }
-  };
-
-  const handleLoadMoreComments = async () => {
-    if (!commentsVideo || !commentsNext || loadingComments) return;
-    setLoadingComments(true);
-    try {
-      const res = await fetchVideoComments(commentsVideo.id, commentsNext);
-      setCommentsList((prev) => {
-        const seen = new Set(prev.map((c) => c.id));
-        return [...prev, ...res.comments.filter((c) => !seen.has(c.id))];
-      });
-      setCommentsNext(res.nextpage);
-    } finally {
-      setLoadingComments(false);
-    }
-  };
 
   const handleShare = (video: VideoItem) => {
     const url = `https://youtube.com/shorts/${video.id}`;
@@ -269,7 +240,7 @@ export function ShortsView({
                     onToggleDislike={() => onToggleDislike(item.id)}
                     onToggleSubscribe={() => onToggleSubscribe(item)}
                     onDownload={() => onDownloadShort(item)}
-                    onOpenComments={() => void handleOpenComments(item)}
+                    onOpenComments={() => setCommentsVideo(item)}
                     onShare={() => handleShare(item)}
                   />
                 </div>
@@ -283,7 +254,7 @@ export function ShortsView({
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Short comments"
+          aria-label="Contenido del artista"
           onClick={() => setCommentsVideo(null)}
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-sm sm:items-center sm:p-4"
         >
@@ -293,78 +264,25 @@ export function ShortsView({
           >
             <div className="mb-3 flex items-center justify-between border-b border-[var(--ytx-border)] pb-3">
               <div className="flex items-center gap-2">
-                <MessageSquare size={16} className="text-[var(--ytx-text-muted)]" />
+                <ListMusic size={16} className="text-[var(--ytx-text-muted)]" />
                 <span className="font-display text-base font-bold text-[var(--ytx-text)]">
-                  Comments
+                  Más del artista
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => setCommentsVideo(null)}
-                aria-label="Close comments"
+                aria-label="Cerrar contenido del artista"
                 className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-[var(--ytx-surface-2)] text-[var(--ytx-text)]"
               >
                 <X size={16} />
               </button>
             </div>
 
-            <div className="flex-1 space-y-3.5 overflow-y-auto pr-1 pb-4">
-              {loadingComments && commentsList.length === 0 ? (
-                <div className="flex items-center justify-center py-10">
-                  <Loader2 size={20} className="animate-spin text-[var(--ytx-accent)]" />
-                </div>
-              ) : commentsList.length === 0 ? (
-                <p className="py-6 text-center text-xs text-[var(--ytx-text-muted)]">
-                  No comments available for this Short.
-                </p>
-              ) : (
-                <>
-                  {commentsList.map((c) => (
-                    <div key={c.id} className="flex items-start gap-2.5">
-                      <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--ytx-surface-2)] text-xs font-bold text-[var(--ytx-text)]">
-                        {c.avatar ? (
-                          <img
-                            src={c.avatar}
-                            alt={c.author}
-                            referrerPolicy="no-referrer"
-                            className="h-full w-full object-cover"
-                          />
-                        ) : (
-                          <span>{(c.author || 'Y').replace(/^@/, '').charAt(0).toUpperCase()}</span>
-                        )}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 text-xs">
-                          <span className="font-semibold text-[var(--ytx-text)]">{c.author}</span>
-                          {c.published && (
-                            <span className="text-[var(--ytx-text-muted)]">{c.published}</span>
-                          )}
-                        </div>
-                        <p className="mt-0.5 whitespace-pre-line break-words text-sm leading-relaxed text-[var(--ytx-text)]/90">
-                          {c.text}
-                        </p>
-                        {c.likes && (
-                          <div className="mt-1 flex items-center gap-1 text-[11px] text-[var(--ytx-text-muted)]">
-                            <ThumbsUp size={10} />
-                            <span className="font-mono-num">{c.likes}</span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                  {commentsNext && (
-                    <button
-                      type="button"
-                      disabled={loadingComments}
-                      onClick={() => void handleLoadMoreComments()}
-                      className="flex h-9 w-full cursor-pointer items-center justify-center rounded-xl border border-[var(--ytx-border)] bg-[var(--ytx-surface-2)] text-xs font-semibold text-[var(--ytx-text)]"
-                    >
-                      {loadingComments ? 'Loading...' : 'Load more comments'}
-                    </button>
-                  )}
-                </>
-              )}
-            </div>
+            <ArtistReferences item={commentsVideo} onOpen={(item) => {
+              setCommentsVideo(null);
+              onOpenRelated(item);
+            }} />
           </div>
         </div>
       )}
@@ -604,13 +522,13 @@ function ShortPlayerSlide({
             e.stopPropagation();
             onOpenComments();
           }}
-          aria-label="Open Short comments"
+          aria-label="Open Contenido del artista"
           className="flex cursor-pointer flex-col items-center gap-1 text-white"
         >
           <span className="kyant-glass-orb flex h-11 w-11 items-center justify-center rounded-full text-white">
-            <MessageSquare size={19} />
+            <ListMusic size={19} />
           </span>
-          <span className="text-[11px] font-semibold drop-shadow">Comments</span>
+          <span className="text-[11px] font-semibold drop-shadow">Más del artista</span>
         </button>
 
         <button

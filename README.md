@@ -41,7 +41,13 @@ Para Android, usa Temurin 21, Android SDK 37.0 y Build Tools 36.0.0. SonicDash s
 - **Web.** GitHub Pages publica los cambios que llegan a `main`. Una pestaña abierta consulta la versión cada tres minutos, cuando el navegador lo permite. La nube parpadea mientras prepara los archivos. La web espera una pausa en la reproducción o puedes tocar la nube para aplicar la versión y guardar el punto de reproducción.
 - **Android.** La app consulta las versiones oficiales al abrirse, cada cinco minutos mientras está activa y aproximadamente cada hora mediante el programador de Android. Descarga y verifica en segundo plano que la APK sea para SonicDash, tenga la misma firma y sea más reciente. Cuando la app está visible y la reproducción está en pausa, solicita la instalación automática si Android lo permite. Si pide confirmación, toca la nube. Si Android no vuelve a abrir la app, SonicDash recupera el punto guardado cuando la abras.
 - **Firma.** Configura `SONICDASH_KEYSTORE_BASE64`, `SONICDASH_KEYSTORE_PASSWORD`, `SONICDASH_KEY_ALIAS` y `SONICDASH_KEY_PASSWORD` en GitHub Actions. Conserva la misma clave de publicación. Al fusionar cambios Android en `main` con un `versionName` y un `versionCode` nuevos, el flujo firma y publica `SonicDash.apk` automáticamente. También puedes publicar con una etiqueta que coincida con la versión, como `v2.4.2`.
-- **APK de prueba.** Pages ofrece el archivo de prueba mientras no haya una APK oficial. Si las firmas son distintas, desinstala la edición de prueba para pasar a la oficial. Las actualizaciones siguientes conservan tus datos si se publican con la misma firma.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:a88c66f0ca3bc2bd9cae6054f896c7cebb2315bee314a66bd9089517130bb03a -->
+
+- **APK de prueba.** Si aún no hay una APK oficial para la versión actual, Pages ofrece la edición **SonicDash Prueba**. Esta edición se instala junto a la oficial y usa datos propios. Las actualizaciones de la edición oficial conservan tus datos si se publican con la misma firma.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 GitHub Pages debe usar **GitHub Actions** como fuente en el repositorio SonicDash. La web se publica al actualizar `main` y después de una publicación satisfactoria de Android.
 

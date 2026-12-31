@@ -61,8 +61,18 @@ internal object ReleaseUpdates {
     // The callback intent is used only after a user taps the cloud while the activity is visible.
     private var confirmationIntent: Intent? = null
 
+    private fun workManager(context: Context): WorkManager? = try {
+        WorkManager.getInstance(context.applicationContext)
+    } catch (error: Exception) {
+        android.util.Log.w("SonicDash", "Background updates unavailable", error)
+        null
+    } catch (error: LinkageError) {
+        android.util.Log.w("SonicDash", "Background updates unavailable", error)
+        null
+    }
+
     fun schedule(context: Context) {
-        val work = WorkManager.getInstance(context)
+        val work = workManager(context) ?: return
         work.enqueueUniquePeriodicWork("sonicdash-release-periodic", ExistingPeriodicWorkPolicy.KEEP,
             PeriodicWorkRequestBuilder<ReleaseUpdateWorker>(1, TimeUnit.HOURS)
                 .setConstraints(connected).setInitialDelay(1, TimeUnit.HOURS).build())
@@ -70,7 +80,7 @@ internal object ReleaseUpdates {
     }
 
     fun checkSoon(context: Context) {
-        WorkManager.getInstance(context).enqueueUniqueWork("sonicdash-release-now", ExistingWorkPolicy.KEEP,
+        workManager(context)?.enqueueUniqueWork("sonicdash-release-now", ExistingWorkPolicy.KEEP,
             OneTimeWorkRequestBuilder<ReleaseUpdateWorker>().setConstraints(connected).build())
     }
 

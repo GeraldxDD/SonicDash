@@ -12,8 +12,9 @@ android {
         applicationId = "com.geraldxdd.sonicdash"
         minSdk = 24
         targetSdk = 36
-        versionCode = 242
-        versionName = "2.4.2"
+        versionCode = 243
+        versionName = "2.4.3"
+        manifestPlaceholders["sonicdashAppLabel"] = "@string/app_name"
     }
 
     val sonicDashKeystore = providers.environmentVariable("SONICDASH_KEYSTORE").orNull
@@ -28,6 +29,10 @@ android {
 
     buildTypes {
         release {
+            if (providers.gradleProperty("sonicdashPreview").orNull == "true") {
+                applicationIdSuffix = ".preview"
+                manifestPlaceholders["sonicdashAppLabel"] = "SonicDash Prueba"
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             signingConfig = signingConfigs.findByName("release")

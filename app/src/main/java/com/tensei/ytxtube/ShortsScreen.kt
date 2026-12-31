@@ -46,7 +46,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Comment
+import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
@@ -279,6 +279,7 @@ fun ShortsScreen(
     startItem: VideoItem? = null,
     active: Boolean = true,
     onOpenChannel: (String) -> Unit = {},
+    onOpenRelated: (VideoItem) -> Unit = {},
     onCommentsOpenChange: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -400,7 +401,6 @@ fun ShortsScreen(
     var likeBump by remember { mutableIntStateOf(0) }
     var dislikeBump by remember { mutableIntStateOf(0) }
     var subscribed by remember { mutableStateOf(false) }
-    val comments = remember { CommentsState(scope) }
     var commentsOpen by remember { mutableStateOf(false) }
     LaunchedEffect(commentsOpen) { onCommentsOpenChange(commentsOpen) }
     var downloadOpen by remember { mutableStateOf(false) }
@@ -906,7 +906,6 @@ fun ShortsScreen(
                             onShare = { share(item) },
                             onComments = {
                                 pauseForOverlay()
-                                comments.load(item.id)
                                 commentsOpen = true
                             },
                             onDownload = {
@@ -1058,16 +1057,11 @@ fun ShortsScreen(
         }
 
         if (commentsOpen) {
-            CommentsPanel(
-                state = comments,
-                partialTop = 0.dp,
-                onClose = {
-                    commentsOpen = false
-                    resumeAfterOverlayPanel()
-                },
-                creatorAvatar = info?.uploaderAvatars?.maxByOrNull { it.width }?.url,
-                creatorName = info?.uploaderName.orEmpty(),
-            )
+            current?.let { short ->
+                ArtistReferencesSheet(short, emptyList(), false,
+                    onClose = { commentsOpen = false; resumeAfterOverlayPanel() },
+                    onOpen = { commentsOpen = false; onOpenRelated(it) })
+            }
         }
 
         if (downloadOpen) {
@@ -1200,7 +1194,7 @@ private fun ShortsRail(
             glass = glass,
             onClick = onDislike,
         )
-        ShortsAction(Icons.Rounded.Comment, I18n.t("comments", "Comments"), backdrop = backdrop, glass = glass, onClick = onComments)
+        ShortsAction(Icons.Rounded.QueueMusic, "Más del artista", backdrop = backdrop, glass = glass, onClick = onComments)
         ShortsAction(Icons.Rounded.Download, I18n.t("download", "Download"), backdrop = backdrop, glass = glass, onClick = onDownload)
         ShortsAction(Icons.Rounded.Share, I18n.t("share", "Share"), backdrop = backdrop, glass = glass, onClick = onShare)
     }

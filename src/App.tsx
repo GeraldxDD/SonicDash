@@ -571,22 +571,23 @@ export default function App() {
       recordWatchInteraction(track);
 
       try {
-        const details = await fetchVideoDetails(track.id, track);
-        if (musicRequest.current !== request) return;
-        const formats = details.audioRenditions ?? details.audioFormats.map((format) => ({
-          label: format.qualityLabel,
-          url: `/api/stream?videoId=${encodeURIComponent(track.id)}&itag=${format.itag}`,
-        }));
-        setAudioOptions(formats);
-        let stream = details?.audioStreamUrl || details?.playableStreamUrl;
-        if (details?.video.durationSec) setMusicDuration(details.video.durationSec);
-
-        if (!stream || stream.includes('googlevideo.com')) {
-          const directAudio = await resolveAdFreeDirectStream(track.id, { isAudio: true });
-          if (directAudio?.downloadUrl) {
-            stream = directAudio.downloadUrl;
+        const metadata = fetchVideoDetails(track.id, track, true).then((details) => {
+          if (musicRequest.current === request) {
+            setAudioOptions(details.audioRenditions ?? details.audioFormats.map((format) => ({
+              label: format.qualityLabel,
+              url: `/api/stream?videoId=${encodeURIComponent(track.id)}&itag=${format.itag}`,
+            })));
+            if (details.video.durationSec) setMusicDuration(details.video.durationSec);
           }
-        }
+          const url = details.audioStreamUrl || details.playableStreamUrl;
+          if (!url || url.includes('googlevideo.com')) throw new Error('No direct audio in metadata');
+          return url;
+        });
+        const direct = resolveAdFreeDirectStream(track.id, { isAudio: true }).then((result) => {
+          if (!result?.downloadUrl) throw new Error('No audio rendition');
+          return result.downloadUrl;
+        });
+        const stream = await Promise.any([metadata, direct]).catch(() => undefined);
 
         if (musicRequest.current !== request) return;
         if (stream) {
@@ -1266,6 +1267,7 @@ export default function App() {
                 avatar: v.avatar,
               })
             }
+            onOpenRelated={(video) => { setActiveTab('home'); void openVideo(video); }}
             onDownloadShort={(v) => void openDownloadModal(v)}
           />
         ) : activeTab === 'library' ? (
