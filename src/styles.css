@@ -254,9 +254,7 @@ h1, h2, p { margin: 0; }
   .apk { margin-left: auto; padding: 7px 11px; }
 }
 
-.official .grid { margin-top: 12px; }
-.official-album { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-size: .76rem; margin-top: 8px; }
-.official-album:hover { text-decoration: underline; }
+.artist-filter { display: inline-flex; align-items: center; gap: 7px; margin-block: 0 12px; font-size: .86rem; color: var(--muted); }
 .listening-settings { margin-top: 10px; border-top: 1px solid var(--border); padding-top: 8px; font-size: .8rem; }
 .listening-settings summary { cursor: pointer; }
 .listening-settings p { margin-bottom: 8px; }
