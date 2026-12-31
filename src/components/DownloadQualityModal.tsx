@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { Check, Download, Loader2, RefreshCw, X } from 'lucide-react';
 import type { StreamFormat, VideoItem } from '../types';
 import { formatBytes } from '../utils/formatters';
+import type { DeviceDownload } from '../utils/deviceDownload';
 
 interface DownloadQualityModalProps {
   video: VideoItem;
@@ -10,7 +11,7 @@ interface DownloadQualityModalProps {
   isLoadingFormats: boolean;
   onClose: () => void;
   onRetry: () => void;
-  onStartDownload: (format: StreamFormat) => Promise<void>;
+  onPrepareDownload: (format: StreamFormat, signal: AbortSignal) => Promise<DeviceDownload>;
 }
 
 export function DownloadQualityModal({
@@ -19,10 +20,20 @@ export function DownloadQualityModal({
   isLoadingFormats,
   onClose,
   onRetry,
-  onStartDownload,
+  onPrepareDownload,
 }: DownloadQualityModalProps) {
   const [selectedItag, setSelectedItag] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [ready, setReady] = useState<DeviceDownload>();
+  const [failed, setFailed] = useState(false);
+  const requestRef = useRef<AbortController>(null);
+  const handedToBrowser = useRef(false);
+
+  useEffect(() => () => { requestRef.current?.abort(); }, []);
+  useEffect(() => () => {
+    if (ready?.release && handedToBrowser.current) window.setTimeout(ready.release, 60_000);
+    else ready?.release?.();
+  }, [ready]);
 
   useEffect(() => {
     if (formats.length > 0 && (selectedItag === null || !formats.some((f) => f.itag === selectedItag))) {
@@ -43,12 +54,18 @@ export function DownloadQualityModal({
 
   const handleConfirm = async () => {
     if (!selected || submitting) return;
+    const request = new AbortController();
+    requestRef.current = request;
+    setFailed(false);
     setSubmitting(true);
     try {
-      await onStartDownload(selected);
-      onClose();
+      const file = await onPrepareDownload(selected, request.signal);
+      if (request.signal.aborted) file.release?.();
+      else setReady(file);
+    } catch {
+      if (!request.signal.aborted) setFailed(true);
     } finally {
-      setSubmitting(false);
+      if (!request.signal.aborted) setSubmitting(false);
     }
   };
 
@@ -72,7 +89,7 @@ export function DownloadQualityModal({
 
         <div className="mb-4 flex items-center justify-between">
           <h2 id="download-modal-title" className="font-display text-2xl font-bold text-[var(--ytx-text)]">
-            Download video
+            Descargar archivo
           </h2>
           <button
             type="button"
@@ -130,7 +147,8 @@ export function DownloadQualityModal({
                 <button
                   key={`${fmt.itag}-${fmt.qualityLabel}`}
                   type="button"
-                  onClick={() => setSelectedItag(fmt.itag)}
+                  onClick={() => { setSelectedItag(fmt.itag); setReady(undefined); setFailed(false); }}
+                  disabled={submitting}
                   aria-pressed={isSelected}
                   className="flex w-full cursor-pointer items-center gap-3.5 rounded-2xl border px-4 py-3.5 text-left transition-all duration-150"
                   style={
@@ -174,7 +192,20 @@ export function DownloadQualityModal({
           )}
         </div>
 
-        {formats.length > 0 && (
+        {failed && <p className="mt-3 text-sm" role="alert">No se pudo preparar el archivo. Prueba otra calidad o vuelve a intentarlo.</p>}
+        {ready ? (
+          <a href={ready.href} download={ready.filename}
+            onClick={() => {
+              handedToBrowser.current = true;
+              window.setTimeout(onClose, 0);
+            }}
+            className="mt-5 flex min-h-12 w-full items-center justify-center gap-2 rounded-full px-3 text-center font-bold text-white"
+            style={{ backgroundColor: 'var(--ytx-accent)' }}
+          >
+            <Download size={18} aria-hidden="true" />
+            Guardar en el dispositivo
+          </a>
+        ) : formats.length > 0 && (
           <button
             type="button"
             disabled={!selected || submitting || isLoadingFormats}
@@ -188,9 +219,7 @@ export function DownloadQualityModal({
               <Download size={18} />
             )}
             <span className="font-mono-num">
-              {selected
-                ? `Download ${selected.qualityLabel} · ${formatBytes(selected.estimatedBytes)}`
-                : 'Select a quality'}
+              {submitting ? 'Preparando archivo…' : selected ? `Preparar descarga · ${selected.qualityLabel}` : 'Selecciona una calidad'}
             </span>
           </button>
         )}

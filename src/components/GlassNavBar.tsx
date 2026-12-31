@@ -1,27 +1,23 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { motion, useMotionValue, useSpring } from 'motion/react';
-import { Download, Home, Layers, Music, PlayCircle } from 'lucide-react';
+import { Home, Layers } from 'lucide-react';
 import type { NavTab } from '../types';
 
 interface GlassNavBarProps {
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
-  activeDownloadsCount: number;
 }
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Home }> = [
-  { id: 'home', label: 'Home', icon: Home },
-  { id: 'music', label: 'Music', icon: Music },
-  { id: 'shorts', label: 'Shorts', icon: PlayCircle },
-  { id: 'library', label: 'Library', icon: Layers },
-  { id: 'saved', label: 'Saved', icon: Download },
+  { id: 'home', label: 'Inicio', icon: Home },
+  { id: 'library', label: 'Biblioteca', icon: Layers },
 ];
 
-export function GlassNavBar({ activeTab, onSelectTab, activeDownloadsCount }: GlassNavBarProps) {
+export function GlassNavBar({ activeTab, onSelectTab }: GlassNavBarProps) {
   const dockRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
 
-  const [trackWidth, setTrackWidth] = useState(440);
+  const [trackWidth, setTrackWidth] = useState(240);
   const [isGrabbed, setIsGrabbed] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
@@ -181,11 +177,11 @@ export function GlassNavBar({ activeTab, onSelectTab, activeDownloadsCount }: Gl
       setHoverIndex(null);
 
       const nextTab = NAV_ITEMS[targetIdx]?.id;
-      if (nextTab && nextTab !== activeTab) {
+      if (nextTab) {
         onSelectTab(nextTab);
       }
     },
-    [activeIndex, activeTab, onSelectTab, rawScaleX, rawScaleY, rawSkewX, rawX]
+    [activeIndex, onSelectTab, rawScaleX, rawScaleY, rawSkewX, rawX]
   );
 
   const handleKeyboardSelect = (tab: NavTab, idx: number) => {
@@ -205,8 +201,8 @@ export function GlassNavBar({ activeTab, onSelectTab, activeDownloadsCount }: Gl
 
   return (
     <nav
-      aria-label="Primary navigation"
-      className="pointer-events-auto relative mx-auto w-full max-w-[464px] select-none px-3"
+      aria-label="Navegación principal"
+      className="pointer-events-auto relative mx-auto w-full max-w-[264px] select-none px-3"
     >
       <div
         ref={dockRef}
@@ -217,7 +213,7 @@ export function GlassNavBar({ activeTab, onSelectTab, activeDownloadsCount }: Gl
         style={{ touchAction: 'none' }}
         className="kyant-glass-dock relative flex h-[64px] items-center rounded-full p-[4px] cursor-grab active:cursor-grabbing"
       >
-        <div ref={trackRef} className="relative grid h-full w-full grid-cols-5 items-center">
+        <div ref={trackRef} className="relative grid h-full w-full grid-cols-2 items-center">
 
           <motion.div
             aria-hidden="true"
@@ -259,14 +255,6 @@ export function GlassNavBar({ activeTab, onSelectTab, activeDownloadsCount }: Gl
                     strokeWidth={isSelected ? 2.35 : 1.8}
                     className="transition-transform duration-150"
                   />
-                  {item.id === 'saved' && activeDownloadsCount > 0 && (
-                    <span
-                      className="font-mono-num absolute -top-1.5 -right-2.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold text-white"
-                      style={{ backgroundColor: 'var(--ytx-accent)' }}
-                    >
-                      {activeDownloadsCount}
-                    </span>
-                  )}
                 </span>
                 <span
                   className={`whitespace-nowrap text-[11px] leading-tight tracking-tight ${

@@ -14,7 +14,7 @@ interface MiniPlayerBarProps {
   styleMode: MiniPlayerStyle;
   isMusicMode: boolean;
   onTogglePlay: (nextPlaying?: boolean) => void;
-  onNext: () => void;
+  onNext?: () => void;
   onExpand: (liveTime?: number) => void;
   onClose: () => void;
   onVideoStateSync?: (state: { isPlaying: boolean; currentTime: number; duration: number }) => void;
@@ -124,7 +124,7 @@ export function MiniPlayerBar({
             });
           }}
           onEnded={() => {
-            onNext();
+            onNext?.();
           }}
           className={`${className} bg-black object-cover`}
         />
@@ -195,14 +195,16 @@ export function MiniPlayerBar({
                 <Play size={15} className="translate-x-[1px]" />
               )}
             </button>
-            <button
-              type="button"
-              onClick={onNext}
-              aria-label="Next video"
-              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-[var(--ytx-text)] transition-colors hover:bg-[var(--ytx-surface-2)]"
-            >
-              <SkipForward size={15} />
-            </button>
+            {onNext && (
+              <button
+                type="button"
+                onClick={onNext}
+                aria-label="Next video"
+                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-[var(--ytx-text)] transition-colors hover:bg-[var(--ytx-surface-2)]"
+              >
+                <SkipForward size={15} />
+              </button>
+            )}
             <button
               type="button"
               onClick={handleExpandNow}
@@ -281,14 +283,16 @@ export function MiniPlayerBar({
                 <Play size={17} className="translate-x-[1px]" />
               )}
             </button>
-            <button
-              type="button"
-              onClick={onNext}
-              aria-label="Next track"
-              className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-[var(--ytx-text)] transition-colors hover:bg-black/10 dark:hover:bg-white/10"
-            >
-              <SkipForward size={17} />
-            </button>
+            {onNext && (
+              <button
+                type="button"
+                onClick={onNext}
+                aria-label="Next track"
+                className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-[var(--ytx-text)] transition-colors hover:bg-black/10 dark:hover:bg-white/10"
+              >
+                <SkipForward size={17} />
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}

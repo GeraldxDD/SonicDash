@@ -56,6 +56,7 @@ interface WatchViewProps {
   compact: boolean;
   restore?: { time: number; play: boolean };
   suspended: boolean;
+  showRelated?: boolean;
   onMinimize: () => void;
   onExpand: () => void;
   onClose: () => void;
@@ -90,6 +91,7 @@ export function WatchView({
   compact,
   restore,
   suspended,
+  showRelated = true,
   onMinimize,
   onExpand,
   onClose,
@@ -515,7 +517,7 @@ export function WatchView({
     description: details?.description || video.description,
   };
 
-  const baseRelated = details?.related || [];
+  const baseRelated = showRelated ? details?.related || [] : [];
   const relatedVideos = (() => {
     const seen = new Set<string>([activeVideo.id]);
     const list: VideoItem[] = [];
@@ -554,7 +556,7 @@ export function WatchView({
   }, [activeVideo, baseRelated, extraRelated, relatedPage]);
 
   useEffect(() => {
-    if (compact) return;
+    if (compact || !showRelated) return;
     const el = relatedSentinelRef.current;
     if (!el || isLoading || relatedVideos.length === 0) return;
     const observer = new IntersectionObserver(
@@ -567,7 +569,7 @@ export function WatchView({
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [compact, isLoading, loadMoreRelated, relatedVideos.length]);
+  }, [compact, showRelated, isLoading, loadMoreRelated, relatedVideos.length]);
 
   const videoObjectClass =
     aspectMode === 'fill' ? 'object-cover scale-[1.14]' : aspectMode === 'stretch' ? 'object-fill' : 'object-contain';
@@ -579,7 +581,7 @@ export function WatchView({
     >
       <div
         className={`grid gap-6 ${
-          (compact || theaterMode) ? 'grid-cols-1' : 'grid-cols-1 xl:grid-cols-[minmax(0,1fr)_390px]'
+          (compact || theaterMode || !showRelated) ? 'grid-cols-1' : 'grid-cols-1 xl:grid-cols-[minmax(0,1fr)_390px]'
         }`}
       >
 
@@ -1332,11 +1334,11 @@ export function WatchView({
               </div>
             </div>
 
-            {!compact && <ArtistReferences item={activeVideo} existing={details?.related} onOpen={onSelectVideo} />}
+            {!compact && showRelated && <ArtistReferences item={activeVideo} existing={details?.related} onOpen={onSelectVideo} />}
           </div>
         </div>
 
-        <aside className={compact ? 'hidden' : 'min-w-0'}>
+        <aside className={compact || !showRelated ? 'hidden' : 'min-w-0'}>
           <h2 className="font-display mb-3.5 text-lg font-bold text-[var(--ytx-text)]">More videos</h2>
           {isLoading && relatedVideos.length === 0 ? (
             <div className="space-y-3">

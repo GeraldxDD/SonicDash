@@ -7,6 +7,7 @@ export type WebCheckpoint = {
   previousVersion?: string;
   tab: NavTab;
   query: string;
+  queue?: VideoItem[];
   media?: { item: VideoItem; time: number; playing: boolean; music: boolean; expanded: boolean };
 };
 
@@ -23,7 +24,7 @@ export function takeWebCheckpoint(buildId: string): WebCheckpoint | undefined {
   try {
     const raw = sessionStorage.getItem(UPDATE_CHECKPOINT);
     if (!raw) return;
-    const saved = JSON.parse(raw) as WebCheckpoint & { savedAt: number };
+    const saved = JSON.parse(raw) as Omit<WebCheckpoint, 'tab'> & { tab: string; savedAt: number };
     if (!Number.isFinite(saved.savedAt) || Date.now() - saved.savedAt > 15 * 60_000) {
       sessionStorage.removeItem(UPDATE_CHECKPOINT);
       return;
@@ -33,7 +34,10 @@ export function takeWebCheckpoint(buildId: string): WebCheckpoint | undefined {
     if (!['home', 'music', 'shorts', 'library', 'saved'].includes(saved.tab) || typeof saved.query !== 'string') return;
     if (saved.media && (!saved.media.item || !/^[\w-]{11}$/.test(saved.media.item.id) ||
       !Number.isFinite(saved.media.time) || saved.media.time < 0)) return;
-    return saved;
+    const queue = Array.isArray(saved.queue) && saved.queue.length <= 16
+      ? saved.queue.filter((item) => item && /^[\w-]{11}$/.test(item.id))
+      : undefined;
+    return { ...saved, tab: saved.tab === 'library' ? 'library' : 'home', queue };
   } catch { return; }
 }
 

@@ -13,7 +13,6 @@ keystore.properties
 *.keystore
 
 *.apk
-!public/downloads/SonicDash.apk
 
 
 .idea/
