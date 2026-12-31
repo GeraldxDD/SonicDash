@@ -1,0 +1,99 @@
+name: Publicar APK directa
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verificar etiqueta
+        shell: bash
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo 'Usa una etiqueta vMAJOR.MINOR.PATCH.'
+            exit 1
+          fi
+          git merge-base --is-ancestor HEAD origin/main
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run android:sync
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: '11076708'
+          packages: 'platforms;android-36 build-tools;36.0.0 build-tools;35.0.0 platform-tools'
+      - name: Compilar APK
+        working-directory: android
+        env:
+          MUSICDASH_VERSION_NAME: ${{ github.ref_name }}
+          MUSICDASH_VERSION_CODE: ${{ github.run_number }}
+        run: ./gradlew --no-daemon --max-workers=2 lintRelease assembleRelease
+      - name: Firmar y verificar APK
+        shell: bash
+        env:
+          MUSICDASH_KEYSTORE_BASE64: ${{ secrets.MUSICDASH_KEYSTORE_BASE64 }}
+          MUSICDASH_KEYSTORE_PASSWORD: ${{ secrets.MUSICDASH_KEYSTORE_PASSWORD }}
+          MUSICDASH_KEY_ALIAS: ${{ secrets.MUSICDASH_KEY_ALIAS }}
+          MUSICDASH_KEY_PASSWORD: ${{ secrets.MUSICDASH_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$MUSICDASH_KEYSTORE_BASE64" || -z "$MUSICDASH_KEYSTORE_PASSWORD" || -z "$MUSICDASH_KEY_ALIAS" || -z "$MUSICDASH_KEY_PASSWORD" ]]; then
+            echo 'Configura los cuatro secretos de firma descritos en el README.'
+            exit 1
+          fi
+          umask 077
+          keyfile="$(mktemp)"
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$MUSICDASH_KEYSTORE_BASE64" | base64 --decode > "$keyfile"
+          tools="$ANDROID_SDK_ROOT/build-tools/36.0.0"
+          "$tools/zipalign" -f -P 16 4 android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/MusicDash-aligned.apk"
+          "$tools/apksigner" sign --ks "$keyfile" --ks-key-alias "$MUSICDASH_KEY_ALIAS" \
+            --ks-pass env:MUSICDASH_KEYSTORE_PASSWORD --key-pass env:MUSICDASH_KEY_PASSWORD \
+            --v4-signing-enabled false --out "$RUNNER_TEMP/MusicDash.apk" "$RUNNER_TEMP/MusicDash-aligned.apk"
+          "$tools/apksigner" verify --verbose "$RUNNER_TEMP/MusicDash.apk"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: APK-firmada
+          path: ${{ runner.temp }}/MusicDash.apk
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: APK-firmada
+          path: release
+      - name: Publicar archivo APK en Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/MusicDash.apk --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "MusicDash $GITHUB_REF_NAME" --generate-notes

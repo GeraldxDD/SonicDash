@@ -1,12 +1,11 @@
-const APP_NAME = 'SonicDash';
+const APP_NAME = 'MusicDash';
 const AUDIUS = 'https://api.audius.co/v1';
 const COMMONS = 'https://commons.wikimedia.org/w/api.php';
-const YOUTUBE = 'https://www.googleapis.com/youtube/v3/search';
+const ARCHIVE = 'https://archive.org';
 
 export const TABS = {
-  music: { label: 'Música', provider: 'Audius' },
+  music: { label: 'Música', provider: 'Audius · Internet Archive' },
   video: { label: 'Videos', provider: 'Wikimedia Commons' },
-  youtube: { label: 'YouTube', provider: 'YouTube' },
   favorites: { label: 'Favoritos' },
 };
 
@@ -24,13 +23,22 @@ function serviceUrl(base, params) {
 }
 
 async function json(url, signal) {
-  const response = await fetch(url, { signal, credentials: 'omit' });
-  if (response.status === 429) throw new Error('El servicio recibió demasiadas solicitudes. Intenta en unos minutos.');
-  if (response.status === 403) throw new Error('El servicio rechazó la solicitud. Si usas YouTube, revisa tu clave y tu cuota.');
-  if (!response.ok) throw new Error('El servicio no está disponible por ahora.');
-  const data = await response.json();
-  if (data.error) throw new Error('El servicio no pudo completar la búsqueda.');
-  return data;
+  const controller = new AbortController();
+  const onAbort = () => controller.abort(signal.reason);
+  signal?.throwIfAborted();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  const timer = setTimeout(() => controller.abort(new Error('La fuente tardó demasiado en responder.')), 8_000);
+  try {
+    const response = await fetch(url, { signal: controller.signal, credentials: 'omit' });
+    if (response.status === 429) throw new Error('El servicio recibió demasiadas solicitudes. Intenta en unos minutos.');
+    if (!response.ok) throw new Error('El servicio no está disponible por ahora.');
+    const data = await response.json();
+    if (data.error) throw new Error('El servicio no pudo completar la búsqueda.');
+    return data;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
 }
 
 export function audiusTrack(track) {
@@ -41,9 +49,10 @@ export function audiusTrack(track) {
     id: 'music:' + track.id,
     kind: 'audio',
     provider: 'Audius',
-    title: track.title,
+    title: track.title || "Pista sin título",
     artist: track.user?.name || 'Artista de Audius',
     image: httpsUrl(track.artwork?.['480x480'] || track.artwork?.['150x150']),
+    album: track.album_backlink && audiusAlbum(track.album_backlink, track.user?.name),
     year: /^\d{4}/.exec(track.release_date || track.created_at || '')?.[0],
     duration: track.duration,
     link: track.permalink?.startsWith('/') ? httpsUrl('https://audius.co' + track.permalink, 'audius.co') : '',
@@ -82,6 +91,7 @@ export function commonsVideo(page) {
     title: page.title.replace(/^File:/, '').replace(/\.[^.]+$/, ''),
     artist: plainText(info.extmetadata?.Artist?.value) || 'Wikimedia Commons',
     license: plainText(info.extmetadata?.LicenseShortName?.value),
+    download: { url: original, extension: new URL(original).pathname.split('.').at(-1).toLowerCase() },
     image: httpsUrl(info.thumburl, 'thumb.wikimedia.org') || httpsUrl(info.thumburl, 'upload.wikimedia.org'),
     link: httpsUrl(info.descriptionurl, 'commons.wikimedia.org'),
     sources: [...sources, { id: 'original', label: 'Original', url: original }],
@@ -95,61 +105,215 @@ export function bestSource(sources, canPlay, target = 720) {
     renditions[0] || sources.find(({ id }) => id === 'original') || sources[0];
 }
 
-function youtubeVideo(row) {
-  const id = row.id?.videoId;
-  if (!/^[\w-]{11}$/.test(id ?? '')) return null;
+function audiusAlbum(row, artist = row.user?.name) {
+  const id = row.playlist_id ?? row.id;
+  if (!/^[\w-]+$/.test(id ?? '') || !row.playlist_name?.trim()) return null;
   return {
-    id: 'youtube:' + id,
-    embedId: id,
-    kind: 'youtube',
-    provider: 'YouTube',
-    title: plainText(row.snippet.title),
-    artist: plainText(row.snippet.channelTitle),
-    image: httpsUrl(row.snippet.thumbnails?.medium?.url, 'i.ytimg.com'),
-    year: row.snippet.publishedAt?.slice(0, 4),
-    link: 'https://www.youtube.com/watch?v=' + id,
+    id: 'audius:' + id, provider: 'Audius', kind: 'album', title: row.playlist_name,
+    artist: artist || 'Audius', image: httpsUrl(row.artwork?.['480x480']),
+    count: row.track_count,
+    link: row.permalink?.startsWith('/') ? httpsUrl('https://audius.co' + row.permalink, 'audius.co') : '',
   };
 }
 
+function archiveLicense(value) {
+  return [value].flat().filter((entry) => typeof entry === 'string').find((entry) => {
+    try {
+      const url = new URL(entry);
+      return /^https?:$/.test(url.protocol) && url.hostname === 'creativecommons.org' &&
+        /^\/(?:licenses\/(?:by|by-sa|by-nd|by-nc|by-nc-sa|by-nc-nd)\/|publicdomain\/(?:mark|zero)\/)/.test(url.pathname);
+    } catch { return false; }
+  });
+}
+
+function archiveAlbum(row) {
+  if (!/^[\w.-]+$/.test(row.identifier ?? '') || !archiveLicense(row.licenseurl)) return null;
+  const id = encodeURIComponent(row.identifier);
+  return {
+    id: 'archive:' + row.identifier, kind: 'album', provider: 'Internet Archive',
+    title: String(row.title || row.identifier), artist: [row.creator].flat().filter(Boolean).join(', ') || 'Internet Archive',
+    image: ARCHIVE + '/services/img/' + id, link: ARCHIVE + '/details/' + id,
+    year: /^\d{4}/.exec(row.date || row.year || '')?.[0],
+  };
+}
+
+export function archiveTracks(album, data) {
+  const license = archiveLicense(data?.metadata?.licenseurl);
+  if (!license || data.is_dark) return [];
+  const files = (data.files || []).filter((file) =>
+    typeof file.name === 'string' && /\.mp3$/i.test(file.name) && Number(file.size) > 0 &&
+    !file.name.split('/').some((segment) => !segment || segment === '.' || segment === '..') &&
+    file.private !== true && file.private !== 'true');
+  const originals = new Set(files.map((file) => file.name));
+  return files.filter((file) => !(file.source === 'derivative' && originals.has(file.original)))
+    .sort((a, b) => (parseInt(a.track, 10) || Infinity) - (parseInt(b.track, 10) || Infinity) ||
+      a.name.localeCompare(b.name, undefined, { numeric: true }))
+    .map((file) => {
+      const path = file.name.split('/').map(encodeURIComponent).join('/');
+      const url = ARCHIVE + '/download/' + encodeURIComponent(album.id.slice(8)) + '/' + path;
+      return {
+        ...album, id: album.id + ':' + path, kind: 'audio', album, license,
+        title: file.title || file.name.split('/').at(-1).replace(/\.mp3$/i, ''),
+        artist: file.creator || album.artist, duration: Number(file.length) || 0,
+        sources: [{ id: 'original', label: 'Audio', url, type: 'audio/mpeg' }],
+        download: { url, extension: 'mp3' },
+      };
+    });
+}
+
+export function searchKey(value) {
+  return String(value ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+export function rankMatches(items, query) {
+  const key = searchKey(query);
+  if (!key) return items;
+  const score = (item) => {
+    const title = searchKey(item.title);
+    const artist = searchKey(item.artist);
+    const both = title + ' ' + artist;
+    return (title === key ? 100 : 0) + (artist === key ? 60 : 0) +
+      (both.includes(key) ? 30 : 0) + key.split(' ').filter((word) => both.split(' ').includes(word)).length;
+  };
+  return [...items].sort((a, b) => score(b) - score(a));
+}
+
+export function musicVideoMatch(track, candidates) {
+  const title = searchKey(track.title);
+  const artist = searchKey(track.artist);
+  if (!title || !artist || artist === 'artista de audius') return null;
+  const includes = (text, term) => (' ' + text + ' ').includes(' ' + term + ' ');
+  return candidates.find((video) => includes(searchKey(video.title), title) &&
+    (includes(searchKey(video.title), artist) || includes(searchKey(video.artist), artist))) || null;
+}
+
 const cache = new Map();
-export async function loadCatalog(tab, query, youtubeKey, signal) {
-  const term = query.trim().replace(/\s+/g, ' ');
-  if (tab === 'youtube' && (!youtubeKey || !term)) return [];
-  // YouTube results are kept only in the current view; changing the key forces a new search.
-  const key = tab + ':' + term.toLowerCase();
-  if (tab !== 'youtube') {
-    const cached = cache.get(key);
-    if (cached && cached.expiry > Date.now()) return cached.items;
-  }
+async function cached(key, signal, read) {
+  signal?.throwIfAborted();
+  const hit = cache.get(key);
+  if (hit && hit.expiry > Date.now()) return hit.value;
+  const value = await read();
+  signal?.throwIfAborted();
+  if (cache.size >= 60) cache.delete(cache.keys().next().value);
+  cache.set(key, { expiry: Date.now() + 300_000, value });
+  return value;
+}
 
-  let items;
-  if (tab === 'music') {
-    const params = { app_name: APP_NAME, limit: 24 };
+function wikiParams() {
+  return { action: 'query', format: 'json', formatversion: '2', origin: '*',
+    prop: 'videoinfo', viprop: 'url|derivatives|extmetadata', viurlwidth: '480' };
+}
+
+async function searchVideos(term, signal) {
+  if (term && !searchKey(term)) return [];
+  const query = searchKey(term);
+  return cached('video:' + query, signal, async () => {
+    const read = (params) => json(serviceUrl(COMMONS, { ...wikiParams(), ...params }), signal);
+    const search = (text) => read({ generator: 'search', gsrnamespace: '6', gsrlimit: '30', gsrsearch: text });
+    let result;
+    let fallback = false;
+    if (query) {
+      try {
+        result = await search(query + ' deepcategory:Music_videos');
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        fallback = true;
+        result = await search(query);
+      }
+    } else {
+      result = await read({ generator: 'categorymembers', gcmtitle: 'Category:Music_videos', gcmtype: 'file', gcmlimit: '24' });
+    }
+    const pages = (result.query?.pages || []).sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+    const music = /\b(?:music|música|musical|concert|concierto|live performance|jazz|orchestra|orquesta|symphon|sinfon|opera|ópera)\w*/i;
+    return rankMatches(pages.filter((page) => !fallback ||
+      music.test(page.title + ' ' + page.videoinfo?.[0]?.extmetadata?.Categories?.value))
+      .map(commonsVideo).filter(Boolean), term);
+  });
+}
+
+async function searchArchive(term, signal) {
+  const query = searchKey(term);
+  if (!query) return [];
+  return cached('archive-search:' + query, signal, async () => {
+    const params = new URLSearchParams({
+      q: 'mediatype:audio AND (format:"VBR MP3" OR format:MP3) AND licenseurl:https\\:\\/\\/creativecommons.org\\/* AND (' +
+        query.split(' ').slice(0, 12).map((word) => '"' + word + '"').join(' AND ') + ')',
+      rows: '16', output: 'json',
+    });
+    for (const field of ['identifier', 'title', 'creator', 'date', 'licenseurl']) params.append('fl[]', field);
+    const result = await json(ARCHIVE + '/advancedsearch.php?' + params, signal);
+    return rankMatches((result.response?.docs || []).map(archiveAlbum).filter(Boolean), term);
+  });
+}
+
+async function searchAudius(term, signal) {
+  return cached('music:' + term.toLowerCase(), signal, async () => {
+    const params = { app_name: APP_NAME, limit: 36 };
     if (term) params.query = term;
-    const result = await json(serviceUrl(AUDIUS + '/tracks/' + (term ? 'search' : 'trending'), params), signal);
-    items = (result.data || []).map(audiusTrack).filter(Boolean);
-  } else if (tab === 'video') {
-    const params = {
-      action: 'query', format: 'json', formatversion: '2', origin: '*',
-      prop: 'videoinfo', viprop: 'url|derivatives|extmetadata', viurlwidth: '480',
-      ...(term
-        ? { generator: 'search', gsrnamespace: '6', gsrlimit: '35', gsrsearch: 'filetype:video ' + term }
-        : { generator: 'categorymembers', gcmtitle: 'Category:Music_videos', gcmtype: 'file', gcmlimit: '24' }),
-    };
-    const result = await json(serviceUrl(COMMONS, params), signal);
-    items = (result.query?.pages || []).sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
-      .map(commonsVideo).filter(Boolean);
-  } else {
-    const result = await json(serviceUrl(YOUTUBE, {
-      part: 'snippet', type: 'video', videoCategoryId: '10', videoEmbeddable: 'true',
-      q: term, maxResults: '18', key: youtubeKey,
-    }), signal);
-    items = (result.items || []).map(youtubeVideo).filter(Boolean);
-  }
+    const path = term ? '/tracks/search' : '/tracks/trending';
+    const read = (query) => json(serviceUrl(AUDIUS + path, query ? { ...params, query } : params), signal);
+    let tracks = (await read()).data || [];
+    const key = searchKey(term);
+    if (term && !tracks.some((track) => searchKey(track.title).includes(key))) {
+      const variants = [...new Set([key, term.replace(/\s+[-–—]\s+/, ' ')])]
+        .filter((query) => query && query !== term.toLowerCase() && query !== term);
+      if (variants.length) {
+        const extra = await read(variants[0]).catch((error) => {
+          if (signal?.aborted) throw error;
+          return { data: [] };
+        });
+        tracks = [...tracks, ...(extra.data || [])];
+      }
+    }
+    return rankMatches(unique(tracks.map(audiusTrack).filter(Boolean)), term);
+  });
+}
 
-  if (tab !== 'youtube') {
-    if (cache.size >= 40) cache.delete(cache.keys().next().value);
-    cache.set(key, { expiry: Date.now() + 300_000, items });
+function unique(items) {
+  return [...new Map(items.map((item) => [item.id, item])).values()];
+}
+
+export async function loadCatalog(tab, query, signal) {
+  const term = query.trim().replace(/\s+/g, ' ');
+  const results = await Promise.allSettled([
+    tab === 'video' ? searchVideos(term, signal) : searchAudius(term, signal),
+    searchArchive(term, signal),
+  ]);
+  signal?.throwIfAborted();
+  const [primary, archive] = results;
+  if (results.every(({ status }) => status === 'rejected') ||
+      (primary.status === 'rejected' && !archive.value?.length)) throw primary.reason;
+  const items = primary.value || [];
+  return {
+    items, partial: results.some(({ status }) => status === 'rejected'),
+    albums: rankMatches(unique([...items.map((item) => item.album).filter(Boolean), ...(archive.value || [])]), term),
+  };
+}
+
+export async function loadAlbum(album, signal) {
+  return cached('album:' + album.id, signal, async () => {
+    const [provider, id] = album.id.split(':');
+    if (!/^[\w.-]+$/.test(id ?? '') || !['archive', 'audius'].includes(provider)) return { tracks: [], count: 0 };
+    if (provider === 'archive') {
+      const data = await json(ARCHIVE + '/metadata/' + encodeURIComponent(id), signal);
+      const tracks = archiveTracks(album, data);
+      return { tracks, count: tracks.length };
+    }
+    const data = await json(serviceUrl(AUDIUS + '/playlists/' + id + '/tracks', { app_name: APP_NAME }), signal);
+    const raw = data.data || [];
+    return { tracks: raw.map(audiusTrack).filter(Boolean), count: album.count || raw.length };
+  });
+}
+
+export async function findRelated(item, signal) {
+  const query = searchKey(item.title).slice(0, 100);
+  if (!query) return null;
+  if (item.kind === 'audio') {
+    return musicVideoMatch(item, await searchVideos(query, signal));
   }
-  return items;
+  const title = query.replace(/\b(official|music video|video oficial|hd|clip oficial)\b/g, '').replace(/\s+/g, ' ').trim();
+  if (!title) return null;
+  const tracks = await searchAudius(title, signal);
+  return tracks.find((track) => musicVideoMatch(track, [item])) || null;
 }

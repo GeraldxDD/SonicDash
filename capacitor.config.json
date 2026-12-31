@@ -1,8 +1,8 @@
 {
   "appId": "com.sonicdash.app",
-  "appName": "SonicDash",
+  "appName": "MusicDash",
   "webDir": "dist",
   "android": {
-    "backgroundColor": "#10131c"
+    "backgroundColor": "#fff7e7"
   }
 }

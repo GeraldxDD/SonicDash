@@ -1,16 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  Activity, ArrowUpRight, AudioLines, Disc3, Film, FolderOpen, Heart,
+  Activity, ArrowUpRight, AudioLines, CloudDownload, Disc3, Film, FolderOpen, Heart,
   Headphones, ListMusic, Music2, Pause, Play, Search, SkipBack, SkipForward,
-  SlidersHorizontal, Volume2, VolumeX, X, TvMinimal,
+  SlidersHorizontal, Volume2, VolumeX, X, Sparkles, Smartphone,
 } from 'lucide-react';
-import { TABS, loadCatalog } from './catalog.js';
+import { TABS, findRelated, loadAlbum, loadCatalog, searchKey } from './catalog.js';
+import { apkUrl, downloadMedia, isAndroid } from './download.js';
+import { SMART_KEY, rememberPlay, smartSelection } from './preferences.js';
 import { bands, presets } from './audio.js';
 import { usePlayer } from './player.js';
 import './styles.css';
 
-const icons = { music: Music2, video: Film, youtube: TvMinimal, favorites: Heart };
+const icons = { music: Music2, video: Film, smart: Sparkles, favorites: Heart };
 const moods = ['Salsa', 'Rock', 'Electrónica', 'Hip hop', 'Jazz'];
 
 function clock(seconds) {
@@ -32,11 +34,9 @@ function Artwork({ item, mini = false }) {
   </div>;
 }
 
-function storedFavorites() {
-  try {
-    const saved = JSON.parse(localStorage.getItem('sonicdash.favorites') || '[]');
-    return Array.isArray(saved) ? saved : [];
-  } catch { return []; }
+function readLocal(key, fallback) {
+  try { return JSON.parse(localStorage.getItem(key)) ?? fallback; }
+  catch { return fallback; }
 }
 
 function App() {
@@ -44,47 +44,105 @@ function App() {
   const [draft, setDraft] = useState('');
   const [query, setQuery] = useState('');
   const [request, setRequest] = useState(0);
-  const [catalog, setCatalog] = useState({ loading: true, items: [], error: '' });
-  const [favorites, setFavorites] = useState(storedFavorites);
-  const [youtubeKey, setYoutubeKey] = useState('');
-  const [keyDraft, setKeyDraft] = useState('');
-  const [showKey, setShowKey] = useState(false);
+  const [catalog, setCatalog] = useState({ loading: true, items: [], albums: [], error: '' });
+  const [favorites, setFavorites] = useState(() => {
+    const saved = readLocal('sonicdash.favorites', []);
+    return Array.isArray(saved) ? saved.filter((item) => (item?.kind === 'audio' || item?.kind === 'video') && item.sources?.length) : [];
+  });
+  const [smart, setSmart] = useState(() => {
+    const saved = readLocal(SMART_KEY, {});
+    return { enabled: saved.enabled === true, history: Array.isArray(saved.history) ? saved.history : [] };
+  });
+  const [smartSession, setSmartSession] = useState(false);
+  const [expanded, setExpanded] = useState(null);
+  const [albumState, setAlbumState] = useState({ loading: false, tracks: [], count: 0, error: '' });
+  const [related, setRelated] = useState({ id: '', item: null, loading: false });
   const [equalizer, setEqualizer] = useState(false);
   const [queue, setQueue] = useState([]);
   const [openVideo, setOpenVideo] = useState(false);
   const [storageError, setStorageError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [downloading, setDownloading] = useState(false);
+  const [musicBack, setMusicBack] = useState(null);
   const fileInput = useRef(null);
+  const fileButton = useRef(null);
   const videoDialog = useRef(null);
+  const albumPanel = useRef(null);
   const returnFocus = useRef(null);
-  const player = usePlayer();
+  const playQuery = useRef('');
+  const player = usePlayer({
+    onStarted(item) {
+      if (playQuery.current) {
+        const term = playQuery.current;
+        setSmart((state) => state.enabled ? { ...state, history: rememberPlay(state.history, item, term) } : state);
+      }
+    },
+    onFinished(item) {
+      const next = queue[queue.findIndex(({ id }) => id === item.id) + 1];
+      if (item.kind === 'audio' && next?.kind === 'audio' && queue.some(({ id }) => id === item.id)) {
+        selectItem(next, null, '', smartSession);
+      } else if (smartSession) {
+        setSmartSession(false);
+      }
+    },
+  });
   const current = player.item;
-  const items = tab === 'favorites'
-    ? favorites.filter((item) => `${item.title} ${item.artist}`.toLowerCase().includes(query.toLowerCase()))
+  const personal = tab === 'favorites' || tab === 'smart';
+  const smartItems = smartSelection(smart.history);
+  const items = personal
+    ? (tab === 'favorites' ? favorites : smartItems).filter((item) => searchKey(item.title + ' ' + item.artist).includes(searchKey(query)))
     : catalog.items;
   const queuePosition = queue.findIndex(({ id }) => id === current?.id);
 
   useEffect(() => {
-    if (tab === 'favorites') return;
+    if (personal) return;
     const controller = new AbortController();
-    setCatalog({ loading: true, items: [], error: '' });
-    loadCatalog(tab, query, youtubeKey, controller.signal).then((items) => {
-      if (!controller.signal.aborted) setCatalog({ items, loading: false, error: '' });
+    setCatalog({ loading: true, items: [], albums: [], error: '' });
+    loadCatalog(tab, query, controller.signal).then((result) => {
+      if (!controller.signal.aborted) setCatalog({ ...result, loading: false, error: '' });
     }).catch((error) => {
       if (!controller.signal.aborted) {
         const message = error instanceof TypeError ? 'Comprueba tu conexión y vuelve a intentar.' : error.message;
-        setCatalog({ items: [], loading: false, error: message });
+        setCatalog({ items: [], albums: [], loading: false, error: message });
       }
     });
     return () => controller.abort();
-  }, [tab, query, youtubeKey, request]);
+  }, [tab, personal, query, request]);
+
+  useEffect(() => {
+    if (!expanded) return;
+    albumPanel.current?.focus({ preventScroll: true });
+    albumPanel.current?.scrollIntoView({ block: 'start' });
+    const controller = new AbortController();
+    setAlbumState({ loading: true, tracks: [], count: 0, error: '' });
+    loadAlbum(expanded, controller.signal).then((result) => {
+      if (!controller.signal.aborted) setAlbumState({ ...result, loading: false, error: '' });
+    }).catch(() => {
+      if (!controller.signal.aborted) setAlbumState({ loading: false, tracks: [], count: 0, error: 'No se pudo cargar el álbum.' });
+    });
+    return () => controller.abort();
+  }, [expanded]);
+
+  useEffect(() => {
+    if (!current || current.id.startsWith('local:') || current.audioOnly) return;
+    const controller = new AbortController();
+    setRelated({ id: current.id, item: null, loading: true });
+    findRelated(current, controller.signal).then((item) => {
+      if (!controller.signal.aborted) setRelated({ id: current.id, item, loading: false });
+    }).catch(() => {
+      if (!controller.signal.aborted) setRelated({ id: current.id, item: null, loading: false });
+    });
+    return () => controller.abort();
+  }, [current]);
 
   useEffect(() => {
     try {
       localStorage.setItem('sonicdash.favorites', JSON.stringify(favorites));
+      localStorage.setItem(SMART_KEY, JSON.stringify(smart));
     } catch {
-      setStorageError('El dispositivo no pudo guardar los favoritos para la próxima visita.');
+      setStorageError('El dispositivo no pudo guardar tus preferencias para la próxima visita.');
     }
-  }, [favorites]);
+  }, [favorites, smart]);
 
   useEffect(() => {
     const dialog = videoDialog.current;
@@ -93,19 +151,27 @@ function App() {
   }, [openVideo]);
 
   function selectTab(next) {
+    if (next !== tab && (next === 'favorites' || next === 'smart' || personal)) {
+      setDraft('');
+      setQuery('');
+    }
+    setExpanded(null);
     setTab(next);
-    if (next === 'youtube' && !youtubeKey) setShowKey(true);
   }
 
   function search(term) {
+    setExpanded(null);
     setDraft(term);
     setQuery(term.trim().replace(/\s+/g, ' '));
   }
 
-  function selectItem(item, updateQueue = true) {
-    if (updateQueue) setQueue(items);
-    if (item.kind !== 'audio' && !openVideo) returnFocus.current = document.activeElement;
-    setOpenVideo(item.kind !== 'audio');
+  function selectItem(item, nextQueue = items, term = personal ? '' : query, keepSmart = false) {
+    if (nextQueue) setQueue(nextQueue);
+    if (!keepSmart) setSmartSession(false);
+    if (item.kind === 'video' && !openVideo) returnFocus.current = document.activeElement;
+    playQuery.current = term;
+    setOpenVideo(item.kind === 'video');
+    setNotice('');
     player.select(item);
   }
 
@@ -123,28 +189,75 @@ function App() {
     setOpenVideo(true);
   }
 
+  function showAlbum(album) {
+    if (!album) return;
+    setAlbumState({ loading: true, tracks: [], count: 0, error: '' });
+    setExpanded({ ...album });
+  }
+
+  async function saveItem(item) {
+    if (!item.download || downloading) return;
+    setDownloading(true);
+    setNotice('Preparando descarga…');
+    try { setNotice(await downloadMedia(item)); }
+    catch (error) { setNotice(error?.message || 'No se pudo descargar el archivo.'); }
+    finally { setDownloading(false); }
+  }
+
+  function asMusic() {
+    const track = musicBack || (related.id === current.id && related.item) || {
+      ...current, audioOnly: true, id: current.id + ':audio', kind: 'audio',
+    };
+    setMusicBack(null);
+    selectItem(track, [track], '');
+  }
+
+  function asVideo() {
+    if (current.audioOnly) {
+      const { audioOnly, ...video } = current;
+      setMusicBack(null);
+      selectItem({ ...video, kind: 'video', id: video.id.replace(/:audio$/, '') }, []);
+    } else if (related.id === current.id && related.item) {
+      setMusicBack(current);
+      selectItem(related.item, [], '');
+    }
+  }
+
+  function favoriteButton(item) {
+    if (!item || item.id.startsWith('local:')) return null;
+    return <button type="button" className="icon heart" onClick={() => toggleFavorite(item)}
+      aria-label={`Favorito: ${item.title}`} aria-pressed={isFavorite(item)}><Heart size={19} aria-hidden="true" /></button>;
+  }
+
+  function downloadButton(item) {
+    if (!item?.download) return null;
+    return <button type="button" className="secondary" disabled={downloading} onClick={() => saveItem(item)}>
+      <CloudDownload size={17} aria-hidden="true" /> {item.kind === 'video' || item.audioOnly ? 'Descargar video' : 'Descargar música'}
+    </button>;
+  }
+
   const title = query ? `Resultados para «${query}»`
-    : ({ music: 'En rotación', video: 'Videos para explorar', youtube: 'Buscar en YouTube', favorites: 'Tus favoritos' })[tab];
+    : ({ music: 'En rotación', video: 'Videos musicales', favorites: 'Tus favoritos', smart: 'Modo silencioso inteligente' })[tab];
   const audioSelected = current?.kind === 'audio';
   const videoSelected = current?.kind === 'video';
 
   return <>
     <a className="skip-link" href="#contenido">Saltar al contenido</a>
     <aside className="sidebar">
-      <a className="brand" href="./" aria-label="Inicio de SonicDash">
-        <span className="brand-icon"><Activity aria-hidden="true" /></span><span>Sonic<span>Dash</span></span>
+      <a className="brand" href="./" aria-label="Inicio de MusicDash">
+        <span className="brand-icon"><Activity aria-hidden="true" /></span><span>Music<span>Dash</span></span>
       </a>
       <div className="sidebar-body">
         <span className="aside-label">BIBLIOTECA</span>
         <nav aria-label="Fuentes y favoritos">
-          {Object.entries(TABS).map(([id, { label }]) => {
+          {Object.entries({ ...TABS, smart: { label: 'Modo inteligente' } }).map(([id, { label }]) => {
             const Icon = icons[id];
             return <button key={id} type="button" aria-pressed={tab === id} onClick={() => selectTab(id)}>
               <Icon size={19} aria-hidden="true" /><span>{label}</span>
             </button>;
           })}
         </nav>
-        <button className="file-button" type="button" onClick={() => fileInput.current.click()}>
+        <button className="file-button" type="button" ref={fileButton} onClick={() => fileInput.current.click()}>
           <FolderOpen size={19} aria-hidden="true" /> Abrir archivo
         </button>
       </div>
@@ -159,10 +272,11 @@ function App() {
           if (draft.trim() === query) setRequest((value) => value + 1);
         }}>
           <Search size={20} aria-hidden="true" />
-          <input type="search" value={draft} maxLength={100} placeholder="Busca una canción, artista o video"
+          <input type="search" value={draft} maxLength={100} placeholder="Busca una canción, artista o álbum"
             aria-label="Canción, artista o video" onChange={(event) => setDraft(event.target.value)} />
           <button type="submit" className="search-button">Buscar</button>
         </form>
+        {!isAndroid && <a className="primary apk" href={apkUrl}><Smartphone size={18} aria-hidden="true" /> Descargar app</a>}
       </header>
       <main id="contenido">
         {!query && tab === 'music' && <section className="hero" aria-labelledby="hero-title">
@@ -181,37 +295,37 @@ function App() {
           {moods.map((mood) => <button type="button" key={mood} aria-pressed={query === mood} onClick={() => search(query === mood ? '' : mood)}>{mood}</button>)}
         </div>}
 
-        {tab === 'youtube' && <section className="youtube-config" aria-label="Configuración de YouTube">
+        {tab === 'smart' && <section className="smart-panel" aria-label="Preferencias del modo inteligente">
+          <p>Aprende de las canciones que reproduces después de buscarlas. El historial se queda en este dispositivo y la sesión solo empieza cuando tú la inicias.</p>
           <div>
-            <strong><TvMinimal size={18} aria-hidden="true" /> Fuente opcional de YouTube</strong>
-            <p>El reproductor de YouTube puede mostrar anuncios y controla la calidad y el audio.</p>
+            <label><input type="checkbox" checked={smart.enabled} onChange={(event) => {
+              const enabled = event.target.checked;
+              setSmart((state) => ({ ...state, enabled }));
+              if (!enabled && smartSession) { setQueue([]); setSmartSession(false); }
+            }} /> Aprender de mis búsquedas</label>
+            <button className="primary" disabled={!smart.enabled || !smartItems.length} onClick={() => {
+              const list = smartSelection(smart.history, current?.id);
+              if (!list.length) list.push(smartItems[0]);
+              setSmartSession(true);
+              selectItem(list[0], list, '', true);
+            }}><Play size={16} aria-hidden="true" /> Iniciar sesión inteligente</button>
+            {smartSession && <button className="secondary" onClick={() => { setQueue([]); setSmartSession(false); }}>Detener reproducción automática</button>}
+            <button className="secondary" disabled={!smart.history.length} onClick={() => {
+              setSmart((state) => ({ ...state, history: [] }));
+              if (smartSession) { setQueue([]); setSmartSession(false); }
+            }}>Borrar historial</button>
           </div>
-          {showKey ? <form onSubmit={(event) => {
-            event.preventDefault();
-            setYoutubeKey(keyDraft.trim());
-            setKeyDraft('');
-            setShowKey(false);
-          }}>
-            <label htmlFor="youtube-key">Clave personal de YouTube Data API v3</label>
-            <div><input id="youtube-key" type="password" autoComplete="off" required value={keyDraft}
-              onChange={(event) => setKeyDraft(event.target.value)} />
-            <button className="primary" type="submit">Activar</button></div>
-            <small>Se conserva solo mientras esta página esté abierta.</small>
-          </form> : <button className="secondary" onClick={() => {
-            setYoutubeKey('');
-            setShowKey(true);
-          }}>Cambiar clave</button>}
         </section>}
 
         <section className="collection" aria-labelledby="collection-title">
           <div className="section-heading">
-            <div><span className="aside-label">{TABS[tab].provider || 'BIBLIOTECA'}</span>
+            <div><span className="aside-label">{TABS[tab]?.provider || 'BIBLIOTECA'}</span>
               <h2 id="collection-title">{title}</h2></div>
             {query && <button className="secondary" onClick={() => search('')}><X size={16} aria-hidden="true" /> Limpiar</button>}
           </div>
           {storageError && <p role="status">{storageError}</p>}
-          {tab !== 'favorites' && catalog.loading ? <div className="notice" role="status">Buscando música y videos…</div>
-            : tab !== 'favorites' && catalog.error ? <div className="notice" role="status">
+          {!personal && catalog.loading ? <div className="notice" role="status">Buscando música y videos…</div>
+            : !personal && catalog.error ? <div className="notice" role="status">
               <p>{catalog.error}</p><button className="secondary" onClick={() => setRequest((value) => value + 1)}>Reintentar</button>
             </div>
             : items.length ? <ul className="grid">
@@ -225,18 +339,47 @@ function App() {
                 </button>
                 <div className="card-meta">
                   <span>{[item.year, item.duration ? clock(item.duration) : '', tab === 'favorites' ? item.provider : ''].filter(Boolean).join(' · ') || (item.kind === 'audio' ? 'Pista' : 'Video')}</span>
-                  {item.kind !== 'youtube' && <button className="icon heart" onClick={() => toggleFavorite(item)}
-                    aria-label={`Favorito: ${item.title}`} aria-pressed={isFavorite(item)}><Heart size={17} aria-hidden="true" /></button>}
+                  {favoriteButton(item)}
                 </div>
               </li>)}
             </ul> : <div className="notice" role="status">
-              {tab === 'youtube' && !youtubeKey ? 'Activa YouTube con tu propia clave para buscar videos.'
-                : tab === 'youtube' && !query ? 'Escribe un artista o una canción en el buscador.'
-                : query ? 'No encontramos resultados. Prueba con otro nombre o cambia de fuente.'
+              {tab === 'smart' ? 'Activa el modo, busca música y reproduce lo que te guste.'
                 : tab === 'favorites' ? 'Toca el corazón de una pista o video para guardarlo aquí.'
+                : query ? (catalog.albums.length ? 'Explora los álbumes encontrados abajo.' : 'No encontramos coincidencias en los catálogos disponibles. Prueba con el artista o el álbum.')
                 : 'No hay contenido disponible en esta fuente.'}
             </div>}
+          {!personal && catalog.partial && <p className="hint" role="status">Una fuente no respondió. Se muestran los resultados disponibles.</p>}
         </section>
+
+        {!personal && catalog.albums.length > 0 && <section className="collection" aria-labelledby="albums-title">
+          <div className="section-heading"><h2 id="albums-title">Álbumes</h2></div>
+          <ul className="grid">{catalog.albums.map((album) => <li className="card" key={album.id}>
+            <button className="track" onClick={() => showAlbum(album)} aria-label={`Ver canciones de ${album.title}`}>
+              <Artwork item={album} />
+              <span className="track-title">{album.title}</span>
+              <span className="track-artist">{album.artist} · {album.provider}</span>
+            </button>
+          </li>)}</ul>
+        </section>}
+        {expanded && <section className="album-panel" ref={albumPanel} tabIndex={-1} aria-labelledby="album-title">
+          <div className="section-heading">
+            <div><span className="aside-label">{expanded.provider}</span><h2 id="album-title">{expanded.title}</h2></div>
+            <button className="icon" onClick={() => setExpanded(null)} aria-label="Cerrar álbum"><X aria-hidden="true" /></button>
+          </div>
+          {albumState.loading ? <p role="status">Cargando canciones…</p> :
+            albumState.error ? <p role="status">{albumState.error}</p> :
+              albumState.tracks.length ? <>
+                <p>{albumState.tracks.length} de {albumState.count} pistas disponibles</p>
+                <button className="primary album-play" onClick={() => selectItem(albumState.tracks[0], albumState.tracks)}>
+                  <Play size={17} aria-hidden="true" /> Reproducir álbum
+                </button>
+                <ol className="album-tracks">{albumState.tracks.map((track) => <li key={track.id}>
+                  <button className="track-line" onClick={() => selectItem(track, albumState.tracks)}><Play size={14} aria-hidden="true" />{track.title}</button>
+                  {favoriteButton(track)}
+                </li>)}</ol>
+              </> : <p>Este álbum no tiene pistas reproducibles en MusicDash.</p>}
+          {expanded.link && <a className="secondary" href={expanded.link} target="_blank" rel="noopener noreferrer">Ver álbum en la fuente <ArrowUpRight size={15} aria-hidden="true" /></a>}
+        </section>}
       </main>
     </div>
 
@@ -244,7 +387,10 @@ function App() {
       ref={fileInput} onChange={(event) => {
         const file = event.target.files?.[0];
         if (!file) return;
-        returnFocus.current = document.activeElement;
+        returnFocus.current = fileButton.current;
+        playQuery.current = '';
+        setMusicBack(null);
+        setSmartSession(false);
         setQueue([]);
         setOpenVideo(file.type.startsWith('video/') || /\.(mp4|webm|mov|m4v|ogv)$/i.test(file.name));
         player.openFile(file);
@@ -253,7 +399,7 @@ function App() {
 
     <dialog className="video-dialog" aria-labelledby="video-title" ref={videoDialog} onClose={() => {
       setOpenVideo(false);
-      if (videoSelected && player.playing) player.togglePlayback();
+      if (videoSelected) player.pause();
       returnFocus.current?.focus();
     }}>
       <div className="video-head">
@@ -263,9 +409,6 @@ function App() {
       {videoSelected && <video key={player.mediaKey} {...player.mediaProps} controls playsInline poster={current.image || undefined}>
         Tu navegador no puede reproducir este video.
       </video>}
-      {openVideo && current?.kind === 'youtube' && <iframe title={current.title}
-        src={`https://www.youtube.com/embed/${current.embedId}`}
-        referrerPolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen />}
       <div className="video-details">
         <div>{current?.artist}{current?.license && <span> · {current.license}</span>}</div>
         {player.sources?.length > 1 && <label className="quality">Calidad
@@ -274,15 +417,25 @@ function App() {
           </select>
         </label>}
         {current?.link && <a className="secondary" href={current.link} target="_blank" rel="noopener noreferrer">
-          {current.kind === 'youtube' ? 'Abrir en YouTube' : 'Ver fuente y licencia'} <ArrowUpRight size={15} aria-hidden="true" />
+          Ver fuente y licencia <ArrowUpRight size={15} aria-hidden="true" />
         </a>}
       </div>
+      {videoSelected && <div className="media-actions">
+        <button className="secondary" onClick={asMusic}><Music2 size={16} aria-hidden="true" /> Música</button>
+        {favoriteButton(current)}{downloadButton(current)}
+        {related.id === current.id && related.item?.album && <button className="secondary" onClick={() => {
+          player.pause(); setOpenVideo(false); showAlbum(related.item.album);
+        }}>Ver álbum</button>}
+      </div>}
+      {notice && openVideo && <p className="hint" role="status">{notice}</p>}
       {videoSelected && <div className="video-audio"><MixerControls player={player} /></div>}
       {player.error && openVideo && <p className="player-error" role="status">{player.error}</p>}
     </dialog>
 
     <footer className="player" aria-label="Reproductor">
-      {audioSelected && <audio key={player.mediaKey} {...player.mediaProps} />}
+      {audioSelected && (current.audioOnly
+        ? <video hidden key={player.mediaKey} {...player.mediaProps} playsInline />
+        : <audio key={player.mediaKey} {...player.mediaProps} />)}
       {equalizer && <section className="equalizer" aria-label="Ecualizador">
         <div className="eq-title"><strong><AudioLines size={18} aria-hidden="true" /> Ecualizador</strong>
           <button className="icon" onClick={() => setEqualizer(false)} aria-label="Cerrar ecualizador"><X size={18} aria-hidden="true" /></button></div>
@@ -298,13 +451,13 @@ function App() {
       <div className="transport">
         <div className="transport-buttons">
           <button className="icon" aria-label="Anterior" disabled={queuePosition <= 0}
-            onClick={() => selectItem(queue[queuePosition - 1], false)}><SkipBack size={18} aria-hidden="true" /></button>
+            onClick={() => selectItem(queue[queuePosition - 1], null, '', smartSession)}><SkipBack size={18} aria-hidden="true" /></button>
           <button className="transport-play" aria-label={audioSelected ? (player.playing ? 'Pausar' : 'Reproducir') : 'Abrir video'}
             disabled={!current} onClick={audioSelected ? player.togglePlayback : showVideo}>
             {audioSelected && player.playing ? <Pause size={19} fill="currentColor" aria-hidden="true" /> : <Play size={19} fill="currentColor" aria-hidden="true" />}
           </button>
           <button className="icon" aria-label="Siguiente" disabled={queuePosition < 0 || queuePosition >= queue.length - 1}
-            onClick={() => selectItem(queue[queuePosition + 1], false)}><SkipForward size={18} aria-hidden="true" /></button>
+            onClick={() => selectItem(queue[queuePosition + 1], null, '', smartSession)}><SkipForward size={18} aria-hidden="true" /></button>
         </div>
         <div className="progress">
           <span>{clock(player.time)}</span><input aria-label="Posición" type="range" min="0" max={player.duration || 1} step="0.1"
@@ -318,13 +471,23 @@ function App() {
         </button>
         <ListMusic size={18} className="queue-icon" aria-label={`${queue.length} elementos en la lista`} />
       </div>
+      {audioSelected && <div className="media-actions player-actions">
+        {favoriteButton(current)}
+        {downloadButton(current)}
+        {current.album && <button className="secondary" onClick={() => showAlbum(current.album)}>Ver álbum</button>}
+        {!current.download && current.provider === 'Audius' && <small className="hint">Solo reproducción</small>}
+        {current.audioOnly || (related.id === current.id && related.item) ? <button className="secondary" onClick={asVideo}>
+          <Film size={16} aria-hidden="true" /> Ver video
+        </button> : !current.id.startsWith('local:') && <small className="hint">{related.id !== current.id || related.loading
+          ? 'Buscando video…' : 'Sin video asociado'}</small>}
+        {notice && !openVideo && <small className="hint" role="status">{notice}</small>}
+      </div>}
       {player.error && !openVideo && <p className="player-error" role="status">{player.error}</p>}
     </footer>
   </>;
 }
 
 function MixerControls({ player }) {
-  const canAdjust = player.item?.kind !== 'youtube';
   const eqEnabled = !player.item || player.effectsAvailable;
   const max = eqEnabled ? 300 : 100;
   return <>
@@ -332,7 +495,7 @@ function MixerControls({ player }) {
       {player.volume ? <Volume2 size={17} aria-hidden="true" /> : <VolumeX size={17} aria-hidden="true" />}
       <span>Volumen</span>
       <input aria-label="Volumen" type="range" min="0" max={max} value={Math.min(player.volume, max)}
-        disabled={!canAdjust} onChange={(e) => player.setVolume(Number(e.target.value))} />
+        onChange={(e) => player.setVolume(Number(e.target.value))} />
       <strong>{Math.min(player.volume, max)}%</strong>
     </label>
     <div className="presets">
@@ -348,7 +511,7 @@ function MixerControls({ player }) {
         <output>{player.levels[index]} dB</output>
       </label>)}
     </div>
-    {!eqEnabled && <small>{canAdjust ? 'Esta fuente no admite amplificación ni ecualización aquí.' : 'Usa los controles de audio de YouTube.'}</small>}
+    {!eqEnabled && <small>Esta fuente no admite amplificación ni ecualización aquí.</small>}
   </>;
 }
 
