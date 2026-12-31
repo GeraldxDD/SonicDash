@@ -1,0 +1,8 @@
+{
+  "appId": "com.sonicdash.app",
+  "appName": "SonicDash",
+  "webDir": "dist",
+  "android": {
+    "backgroundColor": "#10131c"
+  }
+}

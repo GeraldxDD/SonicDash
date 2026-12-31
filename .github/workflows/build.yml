@@ -1,0 +1,51 @@
+name: Compilar web y APK
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run android:sync
+      - name: Guardar sitio web
+        uses: actions/upload-artifact@v4
+        with:
+          name: SonicDash-web
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Preparar SDK de Android
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'build-tools;35.0.0' 'platform-tools'
+      - name: Compilar y verificar APK
+        working-directory: android
+        run: |
+          ./gradlew --no-daemon --max-workers=2 lintDebug assembleDebug
+          "$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner" verify app/build/outputs/apk/debug/app-debug.apk
+      - name: Guardar APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SonicDash-Android
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
