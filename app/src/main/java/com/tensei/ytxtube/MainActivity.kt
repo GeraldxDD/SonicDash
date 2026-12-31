@@ -40,6 +40,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -90,6 +91,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -332,9 +335,26 @@ fun SonicDashApp() {
     val appFlipRotation = remember { androidx.compose.animation.core.Animatable(0f) }
     val appContext = LocalContext.current
 
-    LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(1_400)
-        updateState.check()
+    val updateLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val updateLifeState by updateLifecycle.currentStateFlow.collectAsState()
+    val canApplyUpdate = updateLifeState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+    LaunchedEffect(updateLifecycle) {
+        ReleaseUpdates.restore(appContext)
+        ReleaseUpdates.schedule(appContext)
+        updateLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            while (true) {
+                kotlinx.coroutines.delay(5 * 60_000L)
+                ReleaseUpdates.checkSoon(appContext)
+            }
+        }
+    }
+    val playbackConnected = player.controller != null
+    LaunchedEffect(canApplyUpdate, playbackConnected, updateState.status.phase, player.isPlaying, player.isBuffering, tab, shortsEntry) {
+        if (canApplyUpdate && updateState.status.phase == UpdatePhase.Confirm && updateState.confirmOnForeground) {
+            updateState.install(appContext, auto = false) { player.checkpointForUpdate(tab.name) }
+        } else if (canApplyUpdate && playbackConnected && !player.isPlaying && !player.isBuffering && tab != Tab.Shorts && shortsEntry == null) {
+            updateState.install(appContext, auto = true) { player.checkpointForUpdate(tab.name) }
+        }
     }
     // Warm the Shorts feed + the first few stream extractions in the
     // background so opening the Shorts tab is instant instead of waiting on
@@ -502,7 +522,16 @@ fun SonicDashApp() {
 
     DisposableEffect(mainActivity) {
         mainActivity?.intentHandler = { handleIntent(it) }
-        handleIntent(mainActivity?.intent)
+        val launchIntent = mainActivity?.intent
+        if (parseIncomingIntent(launchIntent) == null) {
+            UpdateResumeStore.take(appContext)?.let { checkpoint ->
+                tab = Tab.entries.firstOrNull { it.name == checkpoint.tab } ?: Tab.Home
+                player.restoreAfterUpdate(checkpoint)
+            }
+        } else {
+            UpdateResumeStore.take(appContext)
+            handleIntent(launchIntent)
+        }
         onDispose { mainActivity?.intentHandler = null }
     }
 
@@ -849,7 +878,7 @@ fun SonicDashApp() {
                     }
                 },
                 contentPadding = PaddingValues(bottom = navBottom),
-                onCheckUpdate = { updateState.check(manual = true) },
+                onCheckUpdate = { updateState.check(appContext) },
             )
         }
 
@@ -1155,7 +1184,14 @@ fun SonicDashApp() {
             }
         }
 
-        UpdateOverlay(updateState, pageBackdrop)
+        fun installUpdate() {
+            updateState.install(appContext, auto = false) { player.checkpointForUpdate(tab.name) }
+        }
+        if (!pip.active) {
+            UpdateCloud(updateState, Modifier.align(Alignment.TopEnd).statusBarsPadding()
+                .padding(top = 4.dp, end = 4.dp), ::installUpdate)
+        }
+        UpdateOverlay(updateState, pageBackdrop, ::installUpdate)
         }
     }
 }

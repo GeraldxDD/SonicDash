@@ -53,6 +53,7 @@ interface WatchViewProps {
   isSubscribed: boolean;
   isWatchLater: boolean;
   compact: boolean;
+  restore?: { time: number; play: boolean };
   suspended: boolean;
   onMinimize: () => void;
   onExpand: () => void;
@@ -86,6 +87,7 @@ export function WatchView({
   isSubscribed,
   isWatchLater,
   compact,
+  restore,
   suspended,
   onMinimize,
   onExpand,
@@ -107,8 +109,8 @@ export function WatchView({
   const prevSpeedRef = useRef<number>(settings.defaultSpeed || 1);
   const lastTapRef = useRef<{ time: number; side: 'left' | 'center' | 'right' }>({ time: 0, side: 'center' });
 
-  const shouldPlayRef = useRef(true);
-  const pendingResumeTimeRef = useRef<number | null>(null);
+  const shouldPlayRef = useRef(restore?.play ?? true);
+  const pendingResumeTimeRef = useRef<number | null>(restore?.time ?? null);
   const stallTimerRef = useRef<number | null>(null);
   const [engine, setEngine] = useState<'loading' | 'native' | 'unavailable'>('loading');
   const [retryTick, setRetryTick] = useState(0);
@@ -641,6 +643,7 @@ export function WatchView({
               {engine === 'native' && selectedStreamUrl && (
                 <video
                   key={selectedStreamUrl}
+                  data-sonicdash-watch
                   ref={videoRef}
                   src={selectedStreamUrl}
                   poster={activeVideo.thumbnail}

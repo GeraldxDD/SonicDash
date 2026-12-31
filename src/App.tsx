@@ -1,3 +1,5 @@
+import { useWebRelease, WEB_BUILD_ID } from './hooks/useWebRelease';
+import { takeWebCheckpoint, type WebCheckpoint } from './utils/webRelease';
 import { PlaybackSound } from './components/PlaybackSound';
 import { claimMediaSession, pauseMediaSession, releaseMediaSession } from './utils/mediaSession';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -136,6 +138,7 @@ export default function App() {
 
   const [activeWatchVideo, setActiveWatchVideo] = useState<VideoItem | null>(null);
   const [watchOpen, setWatchOpen] = useState(false);
+  const watchRestore = useRef<{ time: number; play: boolean } | undefined>(undefined);
   const [watchDetails, setWatchDetails] = useState<VideoDetails | null>(null);
   const [loadingWatch, setLoadingWatch] = useState(false);
 
@@ -432,7 +435,7 @@ export default function App() {
   }, []);
 
   const openVideo = useCallback(
-    async (video: VideoItem, expand = true) => {
+    async (video: VideoItem, expand = true, restore?: { time: number; play: boolean }) => {
       const request = ++watchRequest.current;
       ++musicRequest.current;
       pauseAllMusic();
@@ -440,6 +443,7 @@ export default function App() {
       const sameVideo = activeWatchVideo?.id === video.id;
       setMusicTrack(null);
       setMusicAudioUrl(undefined);
+      watchRestore.current = restore;
       setActiveWatchVideo(video);
       setWatchOpen(expand);
       setLoadingWatch(true);
@@ -468,7 +472,7 @@ export default function App() {
   );
 
   const startMusicYtFallback = useCallback(
-    async (videoId: string) => {
+    async (videoId: string, restore?: { time: number; play: boolean }) => {
       setMusicEngine('yt');
       musicEngineRef.current = 'yt';
       if (audioRef.current) {
@@ -505,7 +509,7 @@ export default function App() {
         width: '1',
         height: '1',
         playerVars: {
-          autoplay: 1,
+          autoplay: restore?.play === false ? 0 : 1,
           controls: 0,
           disablekb: 1,
           fs: 0,
@@ -519,7 +523,9 @@ export default function App() {
             try {
               const d = ev.target.getDuration?.() || 0;
               if (d > 0) setMusicDuration(d);
-              ev.target.playVideo();
+              if (restore?.time) ev.target.seekTo(restore.time, true);
+              if (restore?.play !== false) ev.target.playVideo();
+              else ev.target.pauseVideo();
             } catch {
 
             }
@@ -544,13 +550,13 @@ export default function App() {
   );
 
   const playMusicTrack = useCallback(
-    async (track: VideoItem, switchToMusicTab = true) => {
+    async (track: VideoItem, switchToMusicTab = true, restore?: { time: number; play: boolean }) => {
       const request = ++musicRequest.current;
       ++watchRequest.current;
       pauseAllMusic();
       setMusicAudioUrl(undefined);
       setAudioOptions([]);
-      audioHandoff.current = { time: 0, play: true };
+      audioHandoff.current = restore ?? { time: 0, play: true };
       setWatchOpen(false);
       setActiveWatchVideo(null);
       setShowSettings(false);
@@ -559,7 +565,7 @@ export default function App() {
         setActiveTab('music');
       }
       setMusicTrack(track);
-      setMusicTime(0);
+      setMusicTime(restore?.time ?? 0);
       setMusicDuration(track.durationSec || 0);
       storage.recordWatch({ ...track, isMusic: true });
       recordWatchInteraction(track);
@@ -594,12 +600,12 @@ export default function App() {
           setMusicAudioUrl(stream);
         } else {
           setMusicAudioUrl(undefined);
-          await startMusicYtFallback(track.id);
+          await startMusicYtFallback(track.id, restore);
         }
       } catch {
         if (musicRequest.current !== request) return;
         setMusicAudioUrl(undefined);
-        await startMusicYtFallback(track.id);
+        await startMusicYtFallback(track.id, restore);
       }
     },
     [pauseAllMusic, startMusicYtFallback, storage]
@@ -953,6 +959,47 @@ export default function App() {
     return () => releaseMediaSession(element);
   }, [musicAudioUrl]);
 
+  const restoredUpdate = useRef(false);
+  useEffect(() => {
+    if (restoredUpdate.current) return;
+    restoredUpdate.current = true;
+    const saved = takeWebCheckpoint(WEB_BUILD_ID);
+    if (!saved) return;
+    setActiveTab(saved.tab);
+    setSearchQuery(saved.query);
+    const media = saved.media;
+    if (!media) return;
+    const handoff = { time: media.time, play: media.playing };
+    if (media.music) {
+      setMusicCollapsed(!media.expanded);
+      void playMusicTrack(media.item, false, handoff);
+    } else {
+      void openVideo(media.item, media.expanded, handoff);
+    }
+  }, [openVideo, playMusicTrack]);
+
+  const webUpdate = useWebRelease((version): WebCheckpoint => {
+    const item = activeWatchVideo ?? musicTrack;
+    const checkpoint: WebCheckpoint = { version, tab: activeTab, query: searchQuery };
+    if (!item) return checkpoint;
+    const video = activeWatchVideo ? document.querySelector<HTMLVideoElement>('[data-sonicdash-watch]') : null;
+    const audio = !activeWatchVideo && musicEngineRef.current === 'audio' ? audioRef.current : null;
+    const time = video?.currentTime ?? audio?.currentTime ?? musicTime;
+    checkpoint.media = {
+      item, time: Number.isFinite(time) ? Math.max(0, time) : 0,
+      playing: video ? !video.paused : audio ? !audio.paused : !activeWatchVideo && musicPlaying,
+      music: !activeWatchVideo,
+      expanded: activeWatchVideo ? watchOpen : !musicCollapsed && activeTab === 'music',
+    };
+    return checkpoint;
+  }, () => {
+    const mediaPlaying = Array.from(document.querySelectorAll<HTMLMediaElement>('audio,video'))
+      .some((element) => !element.paused && !element.ended);
+    return activeTab !== 'shorts' && !mediaPlaying && !musicPlaying && !loadingWatch &&
+      !downloadModalVideo && activeDownloadsCount === 0 &&
+      !document.activeElement?.matches('input,textarea,select,[contenteditable=true]');
+  });
+
   const hideTopBar = activeTab === 'shorts' && !showSettings && !watchOpen;
 
   return (
@@ -1004,6 +1051,8 @@ export default function App() {
 
       {!hideTopBar && (
         <TopBar
+          updateState={webUpdate.state}
+          onApplyUpdate={webUpdate.apply}
           searchQuery={searchQuery}
           searchHistory={storage.searchHistory}
           onSearchSubmit={handleSearchSubmit}
@@ -1047,6 +1096,7 @@ export default function App() {
       {activeWatchVideo && (
           <WatchView
             key={activeWatchVideo.id}
+            restore={watchRestore.current}
             video={activeWatchVideo}
             details={watchDetails}
             isLoading={loadingWatch}

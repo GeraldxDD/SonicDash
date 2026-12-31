@@ -12,8 +12,8 @@ android {
         applicationId = "com.geraldxdd.sonicdash"
         minSdk = 24
         targetSdk = 36
-        versionCode = 241
-        versionName = "2.4.1"
+        versionCode = 242
+        versionName = "2.4.2"
     }
 
     val sonicDashKeystore = providers.environmentVariable("SONICDASH_KEYSTORE").orNull
@@ -107,6 +107,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.4")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
+    implementation("androidx.work:work-runtime:2.10.1")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.foundation:foundation")

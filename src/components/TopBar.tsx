@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Clock, Download, Search, X } from 'lucide-react';
+import { Clock, CloudDownload, Download, Search, X } from 'lucide-react';
 import { SonicDashIcon } from './SonicDashIcon';
 
 interface TopBarProps {
   searchQuery: string;
+  updateState: 'idle' | 'loading' | 'ready';
+  onApplyUpdate: () => void;
   searchHistory: string[];
   onSearchSubmit: (query: string) => void;
   onRemoveHistory: (query: string) => void;
@@ -12,6 +14,8 @@ interface TopBarProps {
 
 export function TopBar({
   searchQuery,
+  updateState,
+  onApplyUpdate,
   searchHistory,
   onSearchSubmit,
   onRemoveHistory,
@@ -146,6 +150,14 @@ export function TopBar({
           )}
         </div>
 
+        {updateState !== 'idle' && (
+          <button type="button" onClick={onApplyUpdate} disabled={updateState === 'loading'}
+            aria-label={updateState === 'loading' ? 'Preparando actualización' : 'Aplicar actualización'}
+            title={updateState === 'loading' ? 'Preparando actualización' : 'Aplicar actualización'}
+            className={`shrink-0 rounded-full bg-white/10 p-1.5 ${updateState === 'loading' ? 'motion-safe:animate-[pulse_4s_ease-in-out_infinite]' : ''}`}>
+            <CloudDownload size={17} />
+          </button>
+        )}
         {import.meta.env.VITE_SONICDASH_APK_KIND !== 'unavailable' ? (
           <a href={import.meta.env.BASE_URL + 'downloads/SonicDash.apk'}
             download={import.meta.env.VITE_SONICDASH_APK_KIND === 'official' ? 'SonicDash.apk' : 'SonicDash-prueba.apk'}
