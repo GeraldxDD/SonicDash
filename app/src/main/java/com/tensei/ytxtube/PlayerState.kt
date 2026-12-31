@@ -380,8 +380,6 @@ class PlayerState(private val scope: CoroutineScope) {
         playingFormat = null
         loading = true
         sheet = null
-        comments.clearFor(item.id)
-        liveChat.stop()
         accountState = null
         inWatchLater = false
         audioOptions = emptyList()
@@ -414,6 +412,7 @@ class PlayerState(private val scope: CoroutineScope) {
                     .onFailure { Log.w(TAG, "account state for ${item.id}", it) }
             }
         }
+        if (startPlayback) startPlayback(item)
         loadJob?.cancel()
         loadJob = scope.launch {
             runCatching { YouTube.details(item.id) }
@@ -425,11 +424,8 @@ class PlayerState(private val scope: CoroutineScope) {
                     if (!aspectFromFrames) d.aspect?.let { videoAspect = it }
 
 
-                    comments.load(item.id)
                     known[item.id] = d.item
                     d.related.forEach { known[it.id] = it }
-                    if (!d.playable) error = "No playable stream was found for this video."
-                    else if (startPlayback) startPlayback(d.item)
 
                     scope.launch(kotlinx.coroutines.Dispatchers.IO) {
                         val dislikes = fetchDislikeCount(item.id)
@@ -440,9 +436,8 @@ class PlayerState(private val scope: CoroutineScope) {
                 }
                 .onFailure {
                     Log.w(TAG, "details failed for ${item.id}", it)
-                    error = YouTube.friendlyError(it)
+                    if (!startPlayback && error == null) actionMessage = YouTube.friendlyError(it)
 
-                    comments.load(item.id)
                 }
             loading = false
         }
@@ -501,7 +496,7 @@ class PlayerState(private val scope: CoroutineScope) {
         replaceCurrent(player, item, positionMs = checkpoint?.position ?: ResumeStore.startPosition(item.id))
         player.playWhenReady = checkpoint?.play ?: true
         if (selectedSubtitleLanguage != null) setSubtitleLanguage(selectedSubtitleLanguage)
-        refreshTracks()
+        if (details != null) refreshTracks()
     }
 
     

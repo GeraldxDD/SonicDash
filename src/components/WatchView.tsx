@@ -1,3 +1,5 @@
+import { ArtistReferences } from './ArtistReferences';
+import { initialVideoHeight } from '../utils/artistReferences';
 import { useSwipeToMini } from '../hooks/useSwipeToMini';
 import { PlaybackSound } from './PlaybackSound';
 import { claimMediaSession, pauseMediaSession, releaseMediaSession } from '../utils/mediaSession';
@@ -14,7 +16,6 @@ import {
   Loader2,
   Lock,
   Maximize,
-  MessageSquare,
   Music,
   Pause,
   PictureInPicture2,
@@ -34,14 +35,14 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import type { CommentItem, UserSettings, VideoDetails, VideoItem } from '../types';
+import type { UserSettings, VideoDetails, VideoItem } from '../types';
 import {
   prefetchAdFreeStream,
   resolveAdFreeDirectStream,
   resolveInstantAdFreeStream,
 } from '../utils/clientDownloader';
 import { formatDuration } from '../utils/formatters';
-import { fetchMoreRelatedVideos, fetchVideoComments } from '../utils/ytxApi';
+import { fetchMoreRelatedVideos } from '../utils/ytxApi';
 
 interface WatchViewProps {
   video: VideoItem;
@@ -114,6 +115,7 @@ export function WatchView({
   const stallTimerRef = useRef<number | null>(null);
   const [engine, setEngine] = useState<'loading' | 'native' | 'unavailable'>('loading');
   const [retryTick, setRetryTick] = useState(0);
+  const selectedPlayback = useRef(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(video.durationSec || 0);
@@ -140,9 +142,6 @@ export function WatchView({
   const [selectedQualityLabel, setSelectedQualityLabel] = useState<string>('HD');
   const [showFullDesc, setShowFullDesc] = useState(false);
   const [sponsorSkippedNotice, setSponsorSkippedNotice] = useState<string | null>(null);
-  const [extraComments, setExtraComments] = useState<CommentItem[]>([]);
-  const [commentsNextPage, setCommentsNextPage] = useState<string | null>(null);
-  const [loadingMoreComments, setLoadingMoreComments] = useState(false);
   const [extraRelated, setExtraRelated] = useState<VideoItem[]>([]);
   const [relatedPage, setRelatedPage] = useState(1);
   const [loadingMoreRelated, setLoadingMoreRelated] = useState(false);
@@ -159,42 +158,20 @@ export function WatchView({
   }, [compact]);
 
   useEffect(() => {
-    if (details && details.video.id === video.id) {
-      setCommentsNextPage(details.commentsNextPage ?? null);
-    }
-  }, [details, video.id]);
-
-  useEffect(() => {
     let cancelled = false;
 
     const loadDirectAdFree = async () => {
-      if (details?.playableStreamUrl && !details.playableStreamUrl.includes('googlevideo.com')) {
-        const firstProg = details.progressiveFormats[0];
-        const qLabel = details.videoRenditions?.find((entry) => entry.url === details.playableStreamUrl)?.label
-          || firstProg?.qualityLabel || 'Auto';
-        setSelectedStreamUrl(details.playableStreamUrl);
-        setSelectedQualityLabel(qLabel);
-        setEngine('native');
-        return;
-      }
-
+      selectedPlayback.current = false;
       setEngine('loading');
       const resolved = await resolveInstantAdFreeStream(video.id, {
-        preferredHeight: 720,
+        preferredHeight: initialVideoHeight((navigator as Navigator & { connection?: Parameters<typeof initialVideoHeight>[0] }).connection),
         durationSec: video.durationSec,
-        onHdUpgrade: (hd) => {
-          if (cancelled || !hd.downloadUrl) return;
-          const el = videoRef.current;
-          if (el && el.currentTime > 0) {
-            pendingResumeTimeRef.current = el.currentTime;
-          }
-          setSelectedStreamUrl(hd.downloadUrl);
-          setSelectedQualityLabel(hd.qualityLabel || '720p');
-        },
       });
       if (cancelled) return;
 
+      if (selectedPlayback.current) return;
       if (resolved?.downloadUrl) {
+        selectedPlayback.current = true;
         const qLabel = resolved.qualityLabel || '720p';
         setSelectedStreamUrl(resolved.downloadUrl);
         setSelectedQualityLabel(qLabel);
@@ -209,37 +186,54 @@ export function WatchView({
     return () => {
       cancelled = true;
     };
-  }, [details?.playableStreamUrl, details?.progressiveFormats, retryTick, video.durationSec, video.id]);
+  }, [retryTick, video.id]);
+
+  const triedMetadata = useRef(false);
+  useEffect(() => {
+    if (!details?.playableStreamUrl || engine === 'native' || triedMetadata.current) return;
+    const preferred = initialVideoHeight((navigator as Navigator & { connection?: Parameters<typeof initialVideoHeight>[0] }).connection);
+    const options = details.videoRenditions?.filter(({ label }) => Number(label.match(/\d+/)?.[0]) <= preferred)
+      .sort((a, b) => Number(b.label.match(/\d+/)?.[0]) - Number(a.label.match(/\d+/)?.[0]));
+    const rendition = options?.[0];
+    if (preferred === 360 && !rendition && engine === 'loading') return;
+    triedMetadata.current = true;
+    selectedPlayback.current = true;
+    setSelectedStreamUrl(rendition?.url ?? details.playableStreamUrl);
+    setSelectedQualityLabel(rendition?.label ?? 'Auto');
+    setEngine('native');
+  }, [details, engine]);
+
+  const manualQuality = useRef(false);
+  const recoverBuffering = useCallback(() => {
+    if (manualQuality.current || !selectedStreamUrl || stallTimerRef.current) return;
+    const source = videoRef.current;
+    const height = Number.parseInt(selectedQualityLabel, 10) || 720;
+    if (!source || height <= 360) return;
+    stallTimerRef.current = window.setTimeout(async () => {
+      stallTimerRef.current = null;
+      if (videoRef.current !== source || source.readyState >= 3 || source.ended ||
+          (!shouldPlayRef.current && source.paused)) return;
+      const lower = height > 720 ? 720 : height > 480 ? 480 : 360;
+      const advertised = details?.videoRenditions?.find((entry) =>
+        entry.url !== selectedStreamUrl && Number.parseInt(entry.label, 10) === lower);
+      const alternative = advertised ?? await resolveAdFreeDirectStream(video.id, { isAudio: false, height: lower })
+        .then((result) => result ? { url: result.downloadUrl, label: result.qualityLabel || `${lower}p` } : null)
+        .catch(() => null);
+      if (!alternative?.url || alternative.url === selectedStreamUrl || videoRef.current !== source ||
+          source.readyState >= 3 || manualQuality.current) return;
+      pendingResumeTimeRef.current = source.currentTime;
+      setSelectedStreamUrl(alternative.url);
+      setSelectedQualityLabel(alternative.label);
+    }, 5_000);
+  }, [details?.videoRenditions, selectedStreamUrl, selectedQualityLabel, video.id]);
 
   useEffect(() => {
-    if (engine !== 'native' || !selectedStreamUrl) return;
-    if (stallTimerRef.current) window.clearTimeout(stallTimerRef.current);
-    stallTimerRef.current = window.setTimeout(() => {
-      const el = videoRef.current;
-      if (!el || el.readyState >= 2 || el.currentTime > 0) return;
-      const height = Number.parseInt(selectedQualityLabel, 10) || 0;
-      const nextHeight =
-        height >= 1080 || height === 0 ? 720 : height === 720 ? 480 : height === 480 ? 360 : 0;
-      if (nextHeight === 0) {
-        setEngine('unavailable');
-        return;
-      }
-      void resolveAdFreeDirectStream(video.id, { isAudio: false, height: nextHeight }).then(
-        (res) => {
-          if (res?.downloadUrl) {
-            setSelectedStreamUrl(res.downloadUrl);
-            setSelectedQualityLabel(res.qualityLabel || `${nextHeight}p`);
-            setEngine('native');
-          } else {
-            setEngine('unavailable');
-          }
-        }
-      );
-    }, 7000);
+    if (engine === 'native') recoverBuffering();
     return () => {
       if (stallTimerRef.current) window.clearTimeout(stallTimerRef.current);
+      stallTimerRef.current = null;
     };
-  }, [engine, selectedStreamUrl, selectedQualityLabel, video.id]);
+  }, [engine, recoverBuffering]);
 
   useEffect(() => {
     if (sleepMinutes <= 0) return;
@@ -469,6 +463,7 @@ export function WatchView({
   };
 
   const handleSelectVideoRendition = (url: string, label: string) => {
+    manualQuality.current = true;
     if (selectedStreamUrl !== url) {
       pendingResumeTimeRef.current = videoRef.current?.currentTime ?? currentTime;
       shouldPlayRef.current = videoRef.current ? !videoRef.current.paused : isPlaying;
@@ -484,6 +479,7 @@ export function WatchView({
   useEffect(() => () => { qualityRequest.current++; }, [video.id]);
 
   const handleSelectAdFreeQuality = async (height: number) => {
+    manualQuality.current = true;
     const request = ++qualityRequest.current;
     setShowQualityMenu(false);
     setShowSettingsSheet(false);
@@ -497,21 +493,6 @@ export function WatchView({
     setEngine('native');
   };
 
-  const handleLoadMoreComments = async () => {
-    if (!commentsNextPage || loadingMoreComments) return;
-    setLoadingMoreComments(true);
-    try {
-      const res = await fetchVideoComments(video.id, commentsNextPage);
-      setExtraComments((prev) => {
-        const seen = new Set([...(details?.comments || []).map((c) => c.id), ...prev.map((c) => c.id)]);
-        const fresh = res.comments.filter((c) => !seen.has(c.id));
-        return [...prev, ...fresh];
-      });
-      setCommentsNextPage(res.nextpage);
-    } finally {
-      setLoadingMoreComments(false);
-    }
-  };
 
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const activeVideo: VideoItem = {
@@ -588,8 +569,6 @@ export function WatchView({
     return () => observer.disconnect();
   }, [compact, isLoading, loadMoreRelated, relatedVideos.length]);
 
-  const combinedComments = [...(details?.comments || []), ...extraComments];
-  const totalCommentCount = details?.commentCount || combinedComments.length;
   const videoObjectClass =
     aspectMode === 'fill' ? 'object-cover scale-[1.14]' : aspectMode === 'stretch' ? 'object-fill' : 'object-contain';
 
@@ -653,6 +632,7 @@ export function WatchView({
                   onPlay={(event) => {
                     claimMediaSession(event.currentTarget, activeVideo);
                     if (stallTimerRef.current) window.clearTimeout(stallTimerRef.current);
+                    stallTimerRef.current = null;
                     shouldPlayRef.current = true;
                     setIsPlaying(true);
                     if (hideControlsTimer.current) window.clearTimeout(hideControlsTimer.current);
@@ -667,8 +647,10 @@ export function WatchView({
                     setShowControls(true);
                   }}
                   onTimeUpdate={handleNativeTimeUpdate}
+                  onWaiting={recoverBuffering}
                   onCanPlay={() => {
                     if (stallTimerRef.current) window.clearTimeout(stallTimerRef.current);
+                    stallTimerRef.current = null;
                   }}
                   onLoadedMetadata={(e) => {
                     const el = e.currentTarget;
@@ -1350,94 +1332,7 @@ export function WatchView({
               </div>
             </div>
 
-            <section className="mt-5 rounded-2xl border border-[var(--ytx-border)] bg-[var(--ytx-surface)] p-4">
-              <div className="mb-3.5 flex items-center gap-2">
-                <MessageSquare size={17} className="text-[var(--ytx-text-muted)]" />
-                <h2 className="font-display text-base font-bold text-[var(--ytx-text)]">
-                  Comments
-                </h2>
-                {totalCommentCount > 0 && (
-                  <span className="font-mono-num text-xs text-[var(--ytx-text-muted)]">
-                    {totalCommentCount.toLocaleString()}
-                  </span>
-                )}
-              </div>
-
-              <div className="space-y-4">
-                {isLoading && combinedComments.length === 0 ? (
-                  <div className="space-y-3">
-                    {Array.from({ length: 3 }).map((_, idx) => (
-                      <div key={idx} className="flex animate-pulse items-start gap-3">
-                        <div className="h-8 w-8 shrink-0 rounded-full bg-[var(--ytx-surface-2)]" />
-                        <div className="flex-1 space-y-2 py-0.5">
-                          <div className="h-3 w-1/3 rounded bg-[var(--ytx-surface-2)]" />
-                          <div className="h-3.5 w-5/6 rounded bg-[var(--ytx-surface-2)]" />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : combinedComments.length === 0 ? (
-                  <p className="text-xs text-[var(--ytx-text-muted)]">
-                    No comments available for this video.
-                  </p>
-                ) : (
-                  <>
-                    {combinedComments.map((c) => (
-                      <div key={c.id} className="flex items-start gap-3">
-                        <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--ytx-surface-2)] text-xs font-bold text-[var(--ytx-text)]">
-                          {c.avatar ? (
-                            <img
-                              src={c.avatar}
-                              alt={c.author}
-                              loading="lazy"
-                              referrerPolicy="no-referrer"
-                              className="h-full w-full object-cover"
-                            />
-                          ) : (
-                            <span>{(c.author || 'Y').replace(/^@/, '').charAt(0).toUpperCase()}</span>
-                          )}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2 text-xs">
-                            <span className="font-semibold text-[var(--ytx-text)]">{c.author}</span>
-                            {c.published && (
-                              <span className="text-[var(--ytx-text-muted)]">{c.published}</span>
-                            )}
-                          </div>
-                          <p className="mt-0.5 whitespace-pre-line break-words text-sm leading-relaxed text-[var(--ytx-text)]/90">
-                            {c.text}
-                          </p>
-                          {c.likes && (
-                            <div className="mt-1.5 flex items-center gap-1 text-[11px] font-medium text-[var(--ytx-text-muted)]">
-                              <ThumbsUp size={11} />
-                              <span className="font-mono-num">{c.likes}</span>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-
-                    {commentsNextPage && (
-                      <button
-                        type="button"
-                        disabled={loadingMoreComments}
-                        onClick={() => void handleLoadMoreComments()}
-                        className="mt-2 flex h-9 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[var(--ytx-border)] bg-[var(--ytx-surface-2)] text-xs font-semibold text-[var(--ytx-text)] transition-colors hover:bg-[var(--ytx-surface-hover)] disabled:opacity-60"
-                      >
-                        {loadingMoreComments ? (
-                          <>
-                            <Loader2 size={13} className="animate-spin" />
-                            <span>Loading comments...</span>
-                          </>
-                        ) : (
-                          <span>Load more comments</span>
-                        )}
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-            </section>
+            {!compact && <ArtistReferences item={activeVideo} existing={details?.related} onOpen={onSelectVideo} />}
           </div>
         </div>
 

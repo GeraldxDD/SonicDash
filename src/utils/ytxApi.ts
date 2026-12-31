@@ -1,5 +1,4 @@
 import type {
-  CommentItem,
   DownloadJob,
   FeedCategory,
   LyricsResponse,
@@ -696,76 +695,6 @@ export async function fetchMusicFeed(query: string, noFallback = false): Promise
   return noFallback ? [] : FALLBACK_MUSIC_TRACKS;
 }
 
-interface PipedCommentRaw {
-  commentId?: string;
-  author?: string;
-  thumbnail?: string | null;
-  commentText?: string;
-  commentedTime?: string;
-  likeCount?: number;
-  replyCount?: number;
-  pinned?: boolean;
-}
-
-export async function fetchVideoComments(
-  videoId: string,
-  nextPage?: string | null
-): Promise<{ comments: CommentItem[]; nextpage: string | null; commentCount?: number }> {
-  try {
-    type CommentsData = {
-      comments?: PipedCommentRaw[];
-      nextpage?: string | null;
-      commentCount?: number;
-    };
-    let data: CommentsData;
-    let usedBase: string;
-    if (nextPage) {
-      const decoded = decodePageToken(nextPage);
-      const rawToken = decoded ? decoded.token : nextPage;
-      const path = `/nextpage/comments/${encodeURIComponent(videoId)}?nextpage=${encodeURIComponent(rawToken)}`;
-      if (decoded) {
-        data = await fetchPipedFromBase<CommentsData>(decoded.base, path, 7000);
-        usedBase = decoded.base;
-      } else {
-        const raced = await racePipedJson<CommentsData>(path, 7000);
-        data = raced.data;
-        usedBase = raced.base;
-      }
-    } else {
-      const raced = await racePipedJson<CommentsData>(`/comments/${encodeURIComponent(videoId)}`, 7000);
-      data = raced.data;
-      usedBase = raced.base;
-    }
-
-    const mapped: CommentItem[] = (data.comments || [])
-      .filter((c) => Boolean(c.commentText))
-      .map((c, idx) => ({
-        id: c.commentId || `${videoId}-c-${idx}-${Date.now()}`,
-        author: (c.author || '').trim() || 'YouTube Viewer',
-        avatar: c.thumbnail || undefined,
-        text: decodeHtmlText(c.commentText || ''),
-        published: c.commentedTime || '',
-        likes:
-          typeof c.likeCount === 'number' && c.likeCount > 0
-            ? formatViews(c.likeCount).replace(' views', '')
-            : '',
-        replyCount: typeof c.replyCount === 'number' ? c.replyCount : undefined,
-        pinned: Boolean(c.pinned),
-      }));
-
-    return {
-      comments: mapped,
-      nextpage: encodePageToken(
-        usedBase,
-        typeof data.nextpage === 'string' && data.nextpage.length > 0 ? data.nextpage : null
-      ),
-      commentCount: typeof data.commentCount === 'number' && data.commentCount > 0 ? data.commentCount : undefined,
-    };
-  } catch {
-    return { comments: [], nextpage: null };
-  }
-}
-
 export async function fetchMoreRelatedVideos(
   video: VideoItem,
   excludeIds: string[],
@@ -816,9 +745,9 @@ export async function fetchMoreRelatedVideos(
 
 export async function fetchVideoDetails(
   videoId: string,
-  fallbackVideo?: VideoItem
+  fallbackVideo?: VideoItem,
+  fast = false,
 ): Promise<VideoDetails> {
-  const commentsPromise = fetchVideoComments(videoId);
 
   const backendData = await tryBackendJson<VideoDetails>(`/api/video/${encodeURIComponent(videoId)}`);
   if (backendData) {
@@ -841,16 +770,10 @@ export async function fetchVideoDetails(
         backendData.video.avatar = fallbackVideo.avatar;
       }
     }
-    if (!backendData.comments || backendData.comments.length === 0) {
-      const cRes = await commentsPromise;
-      backendData.comments = cRes.comments;
-      backendData.commentsNextPage = cRes.nextpage;
-      backendData.commentCount = cRes.commentCount;
-    }
     return backendData;
   }
 
-  const sponsorPromise: Promise<SponsorSegment[]> = fetch(
+  const sponsorPromise: Promise<SponsorSegment[]> = fast ? Promise.resolve([]) : fetch(
     `https://sponsor.ajay.app/api/skipSegments?videoID=${encodeURIComponent(videoId)}`,
     { signal: AbortSignal.timeout(4500) }
   )
@@ -867,7 +790,7 @@ export async function fetchVideoDetails(
     })
     .catch(() => []);
 
-  const votesPromise = fetch(`https://returnyoutubedislikeapi.com/votes?videoId=${encodeURIComponent(videoId)}`, {
+  const votesPromise = fast ? Promise.resolve(null) : fetch(`https://returnyoutubedislikeapi.com/votes?videoId=${encodeURIComponent(videoId)}`, {
     signal: AbortSignal.timeout(4500),
   })
     .then(async (r) => {
@@ -896,7 +819,7 @@ export async function fetchVideoDetails(
     racePipedJson<Record<string, unknown>>(`/streams/${encodeURIComponent(videoId)}`, 6000)
       .then((r) => r.data)
       .catch(() => null),
-    fetchPipedSearch(videoId, 'videos').catch(() => [] as VideoItem[]),
+    (fast || fallbackVideo?.title) ? Promise.resolve([] as VideoItem[]) : fetchPipedSearch(videoId, 'videos').catch(() => [] as VideoItem[]),
     votesPromise,
   ]);
 
@@ -982,7 +905,7 @@ export async function fetchVideoDetails(
     }
   }
 
-  if (title === 'YouTube Video' || title === 'Loading YouTube video...') {
+  if (!fast && (title === 'YouTube Video' || title === 'Loading YouTube video...')) {
     try {
       const r = await fetch(
         `https://noembed.com/embed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${videoId}`)}`,
@@ -992,34 +915,6 @@ export async function fetchVideoDetails(
         const meta = (await r.json()) as { title?: string; author_name?: string };
         if (meta.title) title = meta.title;
         if (meta.author_name) channel = meta.author_name;
-      }
-    } catch {
-
-    }
-  }
-
-  let channelVideos: VideoItem[] = [];
-  if (channelId && (!subscriberCountText || related.length < 6)) {
-    try {
-      const chData = await racePipedJson<{
-        avatarUrl?: string;
-        subscriberCount?: number;
-        description?: string;
-        relatedStreams?: PipedItem[];
-      }>(`/channel/${encodeURIComponent(channelId)}`, 6000).then((r) => r.data);
-      {
-        if (!avatar && chData.avatarUrl) avatar = chData.avatarUrl;
-        if (!subscriberCountText && typeof chData.subscriberCount === 'number' && chData.subscriberCount > 0) {
-          subscriberCountText = `${formatViews(chData.subscriberCount).replace(' views', '')} subscribers`;
-        }
-        if (!description && chData.description) {
-          description = decodeHtmlText(chData.description);
-        }
-        if (Array.isArray(chData.relatedStreams)) {
-          channelVideos = chData.relatedStreams
-            .map((r) => mapPipedItem(r))
-            .filter((v): v is VideoItem => Boolean(v && v.durationSec > 15 && v.id !== videoId));
-        }
       }
     } catch {
 
@@ -1041,22 +936,7 @@ export async function fetchVideoDetails(
     description,
   };
 
-  if (related.length < 10) {
-    const extraRelated = await fetchMoreRelatedVideos(
-      videoObj,
-      [...related.map((v) => v.id), ...channelVideos.map((v) => v.id)],
-      1
-    ).catch(() => [] as VideoItem[]);
-    const mergedMap = new Map<string, VideoItem>();
-    for (const item of [...related, ...channelVideos.slice(0, 6), ...extraRelated]) {
-      if (item.id !== videoId && !mergedMap.has(item.id)) {
-        mergedMap.set(item.id, item);
-      }
-    }
-    related = Array.from(mergedMap.values());
-  }
-
-  const [sponsorSegments, commentsRes] = await Promise.all([sponsorPromise, commentsPromise]);
+  const sponsorSegments = await sponsorPromise;
 
   const finalDescription =
     description.trim() ||
@@ -1079,9 +959,7 @@ export async function fetchVideoDetails(
     downloadFormats: buildStandardClientDownloadFormats(durationSec),
     audioFormats: [],
     related: related.length > 0 ? related : FALLBACK_HOME_VIDEOS.filter((v) => v.id !== videoId),
-    comments: commentsRes.comments,
-    commentCount: commentsRes.commentCount,
-    commentsNextPage: commentsRes.nextpage,
+    comments: [],
     sponsorSegments,
     playableStreamUrl,
     audioStreamUrl,

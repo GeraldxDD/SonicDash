@@ -9,7 +9,10 @@ import com.tensei.ytxtube.potoken.PoTokenGenerator
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.services.youtube.extractors.YoutubeStreamExtractor
 
-class YTXTubeApplication : Application(), ImageLoaderFactory {
+class YTXTubeApplication : Application(), ImageLoaderFactory, androidx.work.Configuration.Provider {
+
+    override val workManagerConfiguration: androidx.work.Configuration
+        get() = androidx.work.Configuration.Builder().build()
 
     companion object {
         lateinit var appContext: Context

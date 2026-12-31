@@ -339,12 +339,21 @@ fun SonicDashApp() {
     val updateLifeState by updateLifecycle.currentStateFlow.collectAsState()
     val canApplyUpdate = updateLifeState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
     LaunchedEffect(updateLifecycle) {
-        ReleaseUpdates.restore(appContext)
-        ReleaseUpdates.schedule(appContext)
+        kotlinx.coroutines.delay(1_500)
+        try {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                ReleaseUpdates.restore(appContext)
+                ReleaseUpdates.schedule(appContext)
+            }
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            android.util.Log.w("SonicDash", "Background update startup failed", error)
+        }
         updateLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
             while (true) {
                 kotlinx.coroutines.delay(5 * 60_000L)
-                ReleaseUpdates.checkSoon(appContext)
+                runCatching { ReleaseUpdates.checkSoon(appContext) }
             }
         }
     }
@@ -751,6 +760,7 @@ fun SonicDashApp() {
                     scrollToTop = scrollToTop[Tab.Music] ?: 0,
                 )
                 Tab.Shorts -> ShortsScreen(
+                    onOpenRelated = { shortsEntry = null; tab = Tab.Home; player.open(it) },
                     onBack = { tab = Tab.Home },
                     onSignIn = { signingIn = true },
                     onSearch = { openSearch = true },
@@ -1032,6 +1042,7 @@ fun SonicDashApp() {
         shortsEntry?.let { entry ->
             Box(Modifier.fillMaxSize().background(Color.Black)) {
                 ShortsScreen(
+                    onOpenRelated = { shortsEntry = null; tab = Tab.Home; player.open(it) },
                     onBack = { shortsEntry = null },
                     onSignIn = { signingIn = true },
                     onSearch = { openSearch = true },
