@@ -1,6 +1,6 @@
 <!-- coderabbit-ai-generated:v1 -->
 
-<!-- coderabbit-ai-generated-section:v1:38b7ee265b6056aa2ae1eb67ea5b3c385081011c923de165a2b766b2fbd9c0b7 -->
+<!-- coderabbit-ai-generated-section:v1:233da25483cce5371011a2ddda319cabdb87f3ec362c6752ed8ae22aedf83abe -->
 
 # SonicDash
 
@@ -16,6 +16,9 @@ La app instalada y la web usan la misma publicación. Cuando abras SonicDash con
 
 ## Reproducción
 
+- El buscador muestra sugerencias mientras escribes y corrige errores leves cuando reconoce una coincidencia. Los álbumes aparecen con portada y pistas del [catálogo musical de Apple](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/Searching.html). SonicDash busca las grabaciones correspondientes en YouTube. La disponibilidad depende del catálogo y de las fuentes de reproducción.
+- Con la reproducción automática activada, la web y la PWA siguen el orden de **Más del artista**. Si eliges una pista desde un álbum, avanzan por el orden del álbum.
+
 - **REPRODUCIR** inicia una cola de videos y canciones que marcaste con **Me gusta**. SonicDash usa tus búsquedas para ordenar la cola en este dispositivo. Las búsquedas manuales siguen en **Inicio** y se envían al proveedor de contenido.
 - Para descargar un video o canción cuando su fuente lo permite, abre **Descargar** en el reproductor, elige una calidad y toca **Guardar en el dispositivo**. El navegador guarda el archivo en tus descargas o te pide elegir dónde guardarlo.
 - Cambia la resolución o la calidad dentro del reproductor. Abre **Sonido** para ajustar el volumen de 0% a 300%, el bajo, la voz y otras frecuencias. En Android se procesa el audio en el reproductor. En la web, si el navegador no permite procesar ninguna pista compatible, se conserva el volumen normal y puedes cambiar de calidad.
@@ -28,7 +31,7 @@ La app instalada y la web usan la misma publicación. Cuando abras SonicDash con
 ```sh
 npm install --legacy-peer-deps
 npm run lint
-node --import tsx --test src/utils/*.test.ts
+node --import tsx --test src/utils/*.test.ts test/pwa-worker.test.mjs
 GITHUB_PAGES=true npm run build
 ./gradlew :app:assembleDebug
 ```

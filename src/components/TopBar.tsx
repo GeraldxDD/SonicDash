@@ -1,6 +1,7 @@
 import { InstallApp } from './InstallApp';
 import React, { useEffect, useRef, useState } from 'react';
 import { Clock, CloudDownload, Search, X } from 'lucide-react';
+import { searchSuggestions } from '../utils/searchRelevance';
 import { SonicDashIcon } from './SonicDashIcon';
 
 interface TopBarProps {
@@ -24,6 +25,9 @@ export function TopBar({
 }: TopBarProps) {
   const [inputValue, setInputValue] = useState(searchQuery);
   const [showDropdown, setShowDropdown] = useState(false);
+  const [matches, setMatches] = useState<{ query: string; items: string[] }>();
+  const query = inputValue.trim();
+  const suggestions = matches?.query === query ? matches.items : [];
   const containerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -57,11 +61,27 @@ export function TopBar({
     return () => document.removeEventListener('mousedown', onClickOutside);
   }, []);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  useEffect(() => {
+    if (!showDropdown || query.length < 3) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void searchSuggestions(query).then((items) => {
+        if (active) setMatches({ query, items });
+      });
+    }, 350);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [query, showDropdown]);
+
+  const submit = (term: string) => {
+    setInputValue(term);
     setShowDropdown(false);
     inputRef.current?.blur();
-    onSearchSubmit(inputValue.trim());
+    onSearchSubmit(term);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    submit(query);
   };
 
   return (
@@ -90,9 +110,10 @@ export function TopBar({
               type="search"
               value={inputValue}
               onFocus={() => setShowDropdown(true)}
-              onChange={(e) => setInputValue(e.target.value)}
-              placeholder="Search or paste YouTube URL..."
-              aria-label="Search YouTube or paste a video URL"
+              onChange={(e) => { setInputValue(e.target.value); setShowDropdown(true); }}
+              onKeyDown={(e) => { if (e.key === 'Escape') setShowDropdown(false); }}
+              placeholder="Artista, canción, video…"
+              aria-label="Buscar artista, álbum, canción o URL de YouTube"
               className="h-10 w-full rounded-full border border-[var(--ytx-border-strong)] bg-[var(--ytx-surface)] pr-9 pl-9 text-sm text-[var(--ytx-text)] placeholder:text-[var(--ytx-text-muted)] transition-colors focus:border-[var(--ytx-accent)] focus:outline-none sm:pr-20 sm:pl-11 [&::-webkit-search-cancel-button]:hidden"
             />
             {inputValue && (
@@ -118,9 +139,16 @@ export function TopBar({
             </button>
           </form>
 
-          {showDropdown && searchHistory.length > 0 && (
+          {showDropdown && (suggestions.length > 0 || (!query && searchHistory.length > 0)) && (
             <div className="kyant-glass-sheet absolute top-12 right-0 left-0 z-50 overflow-hidden rounded-2xl p-1.5">
-              {searchHistory.map((item) => (
+              {suggestions.map((item) => (
+                <button key={item} type="button" onClick={() => submit(item)}
+                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-[var(--ytx-surface-2)]">
+                  <Search size={14} aria-hidden="true" className="shrink-0 opacity-60" />
+                  <span className="truncate">{item}</span>
+                </button>
+              ))}
+              {!query && searchHistory.map((item) => (
                 <div
                   key={item}
                   className="flex items-center justify-between rounded-xl px-3 py-2 text-sm text-[var(--ytx-text)] transition-colors hover:bg-[var(--ytx-surface-2)]"

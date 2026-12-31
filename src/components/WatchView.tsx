@@ -1,4 +1,3 @@
-import { ArtistReferences } from './ArtistReferences';
 import { initialVideoHeight } from '../utils/artistReferences';
 import { useSwipeToMini } from '../hooks/useSwipeToMini';
 import { PlaybackSound } from './PlaybackSound';
@@ -37,12 +36,10 @@ import {
 } from 'lucide-react';
 import type { UserSettings, VideoDetails, VideoItem } from '../types';
 import {
-  prefetchAdFreeStream,
   resolveAdFreeDirectStream,
   resolveInstantAdFreeStream,
 } from '../utils/clientDownloader';
 import { formatDuration } from '../utils/formatters';
-import { fetchMoreRelatedVideos } from '../utils/ytxApi';
 
 interface WatchViewProps {
   video: VideoItem;
@@ -56,12 +53,11 @@ interface WatchViewProps {
   compact: boolean;
   restore?: { time: number; play: boolean };
   suspended: boolean;
-  showRelated?: boolean;
+  references?: React.ReactNode;
   onMinimize: () => void;
   onExpand: () => void;
   onClose: () => void;
-  onAutoNext: (related?: VideoItem) => boolean;
-  onSelectVideo: (video: VideoItem) => void;
+  onAutoNext: () => boolean;
   onOpenDownload: () => void;
   onOpenInMusic: (video: VideoItem) => void;
   onToggleLike: () => void;
@@ -91,12 +87,11 @@ export function WatchView({
   compact,
   restore,
   suspended,
-  showRelated = true,
+  references,
   onMinimize,
   onExpand,
   onClose,
   onAutoNext,
-  onSelectVideo,
   onOpenDownload,
   onOpenInMusic,
   onToggleLike,
@@ -106,7 +101,6 @@ export function WatchView({
 }: WatchViewProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const playerContainerRef = useRef<HTMLDivElement | null>(null);
-  const relatedSentinelRef = useRef<HTMLDivElement | null>(null);
   const hideControlsTimer = useRef<number | null>(null);
   const holdTimerRef = useRef<number | null>(null);
   const prevSpeedRef = useRef<number>(settings.defaultSpeed || 1);
@@ -144,10 +138,6 @@ export function WatchView({
   const [selectedQualityLabel, setSelectedQualityLabel] = useState<string>('HD');
   const [showFullDesc, setShowFullDesc] = useState(false);
   const [sponsorSkippedNotice, setSponsorSkippedNotice] = useState<string | null>(null);
-  const [extraRelated, setExtraRelated] = useState<VideoItem[]>([]);
-  const [relatedPage, setRelatedPage] = useState(1);
-  const [loadingMoreRelated, setLoadingMoreRelated] = useState(false);
-  const loadingMoreRelatedRef = useRef(false);
 
   useEffect(() => {
     if (suspended) videoRef.current?.pause();
@@ -517,60 +507,6 @@ export function WatchView({
     description: details?.description || video.description,
   };
 
-  const baseRelated = showRelated ? details?.related || [] : [];
-  const relatedVideos = (() => {
-    const seen = new Set<string>([activeVideo.id]);
-    const list: VideoItem[] = [];
-    for (const item of [...baseRelated, ...extraRelated]) {
-      if (item && item.id && !seen.has(item.id)) {
-        seen.add(item.id);
-        list.push(item);
-      }
-    }
-    return list;
-  })();
-
-  const loadMoreRelated = useCallback(async () => {
-    if (loadingMoreRelatedRef.current) return;
-    loadingMoreRelatedRef.current = true;
-    setLoadingMoreRelated(true);
-    try {
-      const nextPage = relatedPage + 1;
-      const excludeIds = [
-        activeVideo.id,
-        ...baseRelated.map((v) => v.id),
-        ...extraRelated.map((v) => v.id),
-      ];
-      const more = await fetchMoreRelatedVideos(activeVideo, excludeIds, nextPage);
-      if (more.length > 0) {
-        setExtraRelated((prev) => {
-          const seen = new Set([activeVideo.id, ...baseRelated.map((v) => v.id), ...prev.map((v) => v.id)]);
-          return [...prev, ...more.filter((v) => !seen.has(v.id))];
-        });
-        setRelatedPage(nextPage);
-      }
-    } finally {
-      loadingMoreRelatedRef.current = false;
-      setLoadingMoreRelated(false);
-    }
-  }, [activeVideo, baseRelated, extraRelated, relatedPage]);
-
-  useEffect(() => {
-    if (compact || !showRelated) return;
-    const el = relatedSentinelRef.current;
-    if (!el || isLoading || relatedVideos.length === 0) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting) && !loadingMoreRelatedRef.current) {
-          void loadMoreRelated();
-        }
-      },
-      { rootMargin: '500px 0px' }
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [compact, showRelated, isLoading, loadMoreRelated, relatedVideos.length]);
-
   const videoObjectClass =
     aspectMode === 'fill' ? 'object-cover scale-[1.14]' : aspectMode === 'stretch' ? 'object-fill' : 'object-contain';
 
@@ -579,12 +515,7 @@ export function WatchView({
       ? "fixed right-3 bottom-20 z-[45] w-[min(15rem,calc(100vw-1.5rem))] overflow-hidden rounded-2xl border border-white/15 bg-[var(--ytx-surface)] shadow-2xl"
       : "mx-auto w-full max-w-[1440px] px-3 pt-3 pb-44 sm:px-5 sm:pt-4 lg:px-8"}
     >
-      <div
-        className={`grid gap-6 ${
-          (compact || theaterMode || !showRelated) ? 'grid-cols-1' : 'grid-cols-1 xl:grid-cols-[minmax(0,1fr)_390px]'
-        }`}
-      >
-
+      <div className={compact || theaterMode ? '' : 'mx-auto max-w-[1060px]'}>
         <div className="min-w-0">
 
           <div className="relative">
@@ -665,7 +596,7 @@ export function WatchView({
                     if (shouldPlayRef.current && !suspended) void el.play().catch(() => {});
                   }}
                   onEnded={() => {
-                    if (loopEnabled || !settings.autoplayEnabled || !onAutoNext(relatedVideos[0])) {
+                    if (loopEnabled || !settings.autoplayEnabled || !onAutoNext()) {
                       setIsPlaying(false);
                     }
                   }}
@@ -1334,84 +1265,10 @@ export function WatchView({
               </div>
             </div>
 
-            {!compact && showRelated && <ArtistReferences item={activeVideo} existing={details?.related} onOpen={onSelectVideo} />}
+            {!compact && references}
           </div>
         </div>
 
-        <aside className={compact || !showRelated ? 'hidden' : 'min-w-0'}>
-          <h2 className="font-display mb-3.5 text-lg font-bold text-[var(--ytx-text)]">More videos</h2>
-          {isLoading && relatedVideos.length === 0 ? (
-            <div className="space-y-3">
-              {Array.from({ length: 6 }).map((_, i) => (
-                <div key={i} className="flex animate-pulse gap-3">
-                  <div className="h-24 w-40 shrink-0 rounded-xl bg-[var(--ytx-surface-2)]" />
-                  <div className="flex-1 space-y-2 py-1">
-                    <div className="h-3.5 w-full rounded bg-[var(--ytx-surface-2)]" />
-                    <div className="h-3 w-2/3 rounded bg-[var(--ytx-surface-2)]" />
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {relatedVideos.map((rel) => (
-                <button
-                  key={rel.id}
-                  type="button"
-                  onPointerEnter={() => {
-                    prefetchAdFreeStream(rel.id, 360);
-                    prefetchAdFreeStream(rel.id, 720);
-                  }}
-                  onTouchStart={() => {
-                    prefetchAdFreeStream(rel.id, 360);
-                    prefetchAdFreeStream(rel.id, 720);
-                  }}
-                  onClick={() => onSelectVideo(rel)}
-                  className="group flex w-full cursor-pointer gap-3 rounded-2xl p-1.5 text-left transition-colors hover:bg-[var(--ytx-surface-2)]"
-                >
-                  <div className="relative aspect-video w-36 shrink-0 overflow-hidden rounded-xl bg-[var(--ytx-surface-2)] sm:w-40">
-                    <img
-                      src={rel.thumbnail}
-                      alt={rel.title}
-                      loading="lazy"
-                      referrerPolicy="no-referrer"
-                      className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
-                    />
-                    <span className="font-mono-num absolute right-1.5 bottom-1.5 rounded bg-black/82 px-1 py-0.5 text-[10px] font-semibold text-white">
-                      {rel.durationText}
-                    </span>
-                  </div>
-                  <div className="min-w-0 flex-1 py-0.5">
-                    <div className="line-clamp-2 text-sm font-semibold leading-snug text-[var(--ytx-text)]">
-                      {rel.title}
-                    </div>
-                    <div className="mt-1 truncate text-xs text-[var(--ytx-text-muted)]">{rel.channel}</div>
-                    <div className="font-mono-num mt-0.5 text-[11px] text-[var(--ytx-text-muted)]">
-                      {rel.viewsText} · {rel.uploaded}
-                    </div>
-                  </div>
-                </button>
-              ))}
-
-              <div ref={relatedSentinelRef} className="flex items-center justify-center py-4">
-                {loadingMoreRelated ? (
-                  <div className="flex items-center gap-2 rounded-full border border-[var(--ytx-border)] bg-[var(--ytx-surface)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ytx-text-muted)]">
-                    <Loader2 size={13} className="animate-spin text-[var(--ytx-accent)]" />
-                    <span>Loading more...</span>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => void loadMoreRelated()}
-                    className="cursor-pointer rounded-full border border-[var(--ytx-border)] bg-[var(--ytx-surface)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ytx-text-muted)] hover:bg-[var(--ytx-surface-2)] hover:text-[var(--ytx-text)]"
-                  >
-                    Load more videos
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-        </aside>
       </div>
     </div>
   );

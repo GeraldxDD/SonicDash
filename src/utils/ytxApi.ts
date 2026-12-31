@@ -22,6 +22,7 @@ import {
   rankAndDiversifyFeed,
 } from './recommendationEngine';
 import { fetchPipedFromBase, racePipedJson } from './pipedInstances';
+import { rankSearchVideos } from './searchRelevance';
 
 function encodePageToken(base: string, token: string | null): string | null {
   return token ? `${base}|${token}` : null;
@@ -494,6 +495,17 @@ async function fetchPipedSearch(
   return res.items;
 }
 
+export async function searchVideoPage(query: string, cursor?: string | null, tryServer = true) {
+  const term = query.trim().slice(0, 160);
+  if (!term) return { items: [], nextpage: null };
+  if (!cursor && tryServer) {
+    const backend = await tryBackendJson<{ items?: VideoItem[] }>(`/api/search?q=${encodeURIComponent(term)}`);
+    if (backend?.items?.length) return { items: rankSearchVideos(term, backend.items), nextpage: null };
+  }
+  const result = await fetchPipedSearchWithPage(term, 'videos', false, false, cursor);
+  return { ...result, items: rankSearchVideos(term, result.items) };
+}
+
 const searchPaginationTokens = new Map<string, string | null>();
 
 export async function fetchFeedVideos(
@@ -514,43 +526,16 @@ export async function fetchFeedVideos(
   const appendPage = options.appendPage || 0;
 
   if (query.trim()) {
-    const cleanQ = query.trim();
-    const tokenKey = cleanQ.toLowerCase();
-
-    if (appendPage === 0) {
-      searchPaginationTokens.delete(tokenKey);
-      const backendData = await tryBackendJson<{ items?: VideoItem[] }>(
-        `/api/search?q=${encodeURIComponent(cleanQ)}`
-      );
-      if (backendData?.items && backendData.items.length > 0) {
-        return backendData.items.filter((v) => (v.durationSec > 15 || v.durationSec === 0) && !excludeSet.has(v.id));
-      }
-      try {
-        const res = await fetchPipedSearchWithPage(cleanQ, 'videos', false, false, null);
-        searchPaginationTokens.set(tokenKey, res.nextpage);
-        const filtered = res.items.filter((v) => v.durationSec > 15 && !excludeSet.has(v.id));
-        return filtered.length > 0 || options.noSearchFallback ? filtered : FALLBACK_HOME_VIDEOS;
-      } catch {
-        return options.noSearchFallback ? [] : FALLBACK_HOME_VIDEOS;
-      }
-    }
-
+    const tokenKey = `explicit:${query.trim().toLowerCase()}`;
+    if (appendPage === 0) searchPaginationTokens.delete(tokenKey);
+    const cursor = searchPaginationTokens.get(tokenKey);
+    if (appendPage > 0 && cursor === null) return [];
     try {
-      const existingToken = searchPaginationTokens.get(tokenKey);
-      if (existingToken) {
-        const nextRes = await fetchPipedSearchWithPage(cleanQ, 'videos', false, false, existingToken);
-        searchPaginationTokens.set(tokenKey, nextRes.nextpage);
-        const fresh = nextRes.items.filter((v) => v.durationSec > 15 && !excludeSet.has(v.id));
-        if (fresh.length > 0) return fresh;
-      }
-      const suffixes = ['full video', 'best moments', 'explained', 'highlights', '2026', 'official'];
-      const variantQ = `${cleanQ} ${suffixes[(appendPage - 1) % suffixes.length]}`;
-      const res = await fetchPipedSearchWithPage(variantQ, 'videos', false, false, null);
-      searchPaginationTokens.set(tokenKey, res.nextpage);
-      return res.items.filter((v) => v.durationSec > 15 && !excludeSet.has(v.id));
-    } catch {
-      return [];
-    }
+      const result = await searchVideoPage(query, cursor, appendPage === 0);
+      // A backend page without a continuation may still be followed by Piped's first page.
+      if (appendPage > 0 || result.nextpage) searchPaginationTokens.set(tokenKey, result.nextpage);
+      return result.items.filter((item) => !excludeSet.has(item.id));
+    } catch { return []; }
   }
 
   const effectiveNonce = refreshNonce + appendPage * 3;
