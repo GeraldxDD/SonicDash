@@ -475,11 +475,31 @@ class PlayerState(private val scope: CoroutineScope) {
             .build()
     }
 
+    private var updateResume: UpdatePlaybackResume? = null
+
+    internal fun checkpointForUpdate(tab: String): UpdatePlaybackResume? {
+        val item = current ?: return null
+        val player = controller
+        val exact = player?.currentMediaItem?.mediaId == item.id
+        val time = if (exact) player.currentPosition else positionMs
+        return UpdatePlaybackResume(item, time.coerceAtLeast(0), player?.playWhenReady ?: isPlaying,
+            isMusicMode, expanded, tab)
+    }
+
+    internal fun restoreAfterUpdate(checkpoint: UpdatePlaybackResume) {
+        if (current != null) return
+        updateResume = checkpoint
+        if (checkpoint.music) openMusic(checkpoint.item, checkpoint.expanded)
+        else open(checkpoint.item, checkpoint.expanded)
+    }
+
     private fun startPlayback(item: VideoItem) {
         val player = controller ?: run { pendingStart = item; return }
 
-        replaceCurrent(player, item, positionMs = ResumeStore.startPosition(item.id))
-        player.play()
+        val checkpoint = updateResume?.takeIf { it.item.id == item.id }
+        updateResume = null
+        replaceCurrent(player, item, positionMs = checkpoint?.position ?: ResumeStore.startPosition(item.id))
+        player.playWhenReady = checkpoint?.play ?: true
         if (selectedSubtitleLanguage != null) setSubtitleLanguage(selectedSubtitleLanguage)
         refreshTracks()
     }

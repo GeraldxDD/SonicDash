@@ -32,9 +32,20 @@ GITHUB_PAGES=true npm run build
 
 Para Android, usa Temurin 21, Android SDK 37.0 y Build Tools 36.0.0. SonicDash se instala como `com.geraldxdd.sonicdash`, junto a YTXTube. Su historial y sus ajustes Android son independientes de los de YTXTube.
 
-Para publicar, configura en GitHub Actions `SONICDASH_KEYSTORE_BASE64`, `SONICDASH_KEYSTORE_PASSWORD`, `SONICDASH_KEY_ALIAS` y `SONICDASH_KEY_PASSWORD` con una clave privada nueva. Conserva esa clave para las actualizaciones. Al enviar una etiqueta como `v2.4.1` de la versión que quieras distribuir, el workflow firma, verifica y publica `SonicDash.apk`. Pages copia la APK oficial disponible al mismo sitio. Si todavía no hay una, usa la APK de prueba incluida y la identifica como tal. La firma de prueba solo sirve para pruebas: desinstala esa versión antes de instalar la primera versión oficial si Android detecta firmas distintas.
+<!-- coderabbit-ai-generated:v1 -->
 
-GitHub Pages debe usar **GitHub Actions** como fuente en el repositorio SonicDash. La web se publica al actualizar `main` y después de una publicación satisfactoria de Android desde una etiqueta.
+<!-- coderabbit-ai-generated-section:v1:0f8211ac5e32332896f1d588fb46b9ff62d2895db2f73db22c5ee8ced1b3f0e3 -->
+
+## Actualizaciones
+
+- **Web.** GitHub Pages publica los cambios que llegan a `main`. Una pestaña abierta consulta la versión cada tres minutos, cuando el navegador lo permite. La nube parpadea mientras prepara los archivos. La web espera una pausa en la reproducción o puedes tocar la nube para aplicar la versión y guardar el punto de reproducción.
+- **Android.** La app consulta las versiones oficiales al abrirse, cada cinco minutos mientras está activa y aproximadamente cada hora mediante el programador de Android. Descarga y verifica en segundo plano que la APK sea para SonicDash, tenga la misma firma y sea más reciente. Cuando la app está visible y la reproducción está en pausa, solicita la instalación automática si Android lo permite. Si pide confirmación, toca la nube. Si Android no vuelve a abrir la app, SonicDash recupera el punto guardado cuando la abras.
+- **Firma.** Configura `SONICDASH_KEYSTORE_BASE64`, `SONICDASH_KEYSTORE_PASSWORD`, `SONICDASH_KEY_ALIAS` y `SONICDASH_KEY_PASSWORD` en GitHub Actions. Conserva la misma clave de publicación. Al fusionar cambios Android en `main` con un `versionName` y un `versionCode` nuevos, el flujo firma y publica `SonicDash.apk` automáticamente. También puedes publicar con una etiqueta que coincida con la versión, como `v2.4.2`.
+- **APK de prueba.** Pages ofrece el archivo de prueba mientras no haya una APK oficial. Si las firmas son distintas, desinstala la edición de prueba para pasar a la oficial. Las actualizaciones siguientes conservan tus datos si se publican con la misma firma.
+
+GitHub Pages debe usar **GitHub Actions** como fuente en el repositorio SonicDash. La web se publica al actualizar `main` y después de una publicación satisfactoria de Android.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 
 <!-- /coderabbit-ai-generated:v1 -->

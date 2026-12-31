@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -45,9 +46,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,22 +56,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.FileProvider
 import com.kyant.backdrop.Backdrop
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import okhttp3.Request
-import org.json.JSONObject
-import java.io.File
 
 @Immutable
 data class UpdateInfo(
@@ -79,6 +74,7 @@ data class UpdateInfo(
     val notes: String,
     val apkUrl: String,
     val sizeBytes: Long,
+    val digest: String? = null,
 )
 
 /**
@@ -95,187 +91,106 @@ internal val RELEASE_NOTES = """
     • Replaced header mark with the official SonicDash app icon.
 """.trimIndent()
 
-/**
- * Checks the GitHub releases feed, downloads the newest APK and hands it to the system installer.
- * No server, no account: the release page is the source of truth.
- */
 @Stable
-class UpdateState(private val scope: CoroutineScope) {
-
-    var info by mutableStateOf<UpdateInfo?>(null)
+internal class UpdateState(private val scope: CoroutineScope) {
+    var status by mutableStateOf(ReleaseUpdates.status.value)
         private set
+    val info get() = status.info
+    val downloading get() = status.phase == UpdatePhase.Downloading
+    val progress get() = status.progress
     var visible by mutableStateOf(false)
+        private set
+    var confirmOnForeground by mutableStateOf(false)
         private set
     var checking by mutableStateOf(false)
         private set
-    var downloading by mutableStateOf(false)
-        private set
-    var progress by mutableFloatStateOf(0f)
-        private set
     var error by mutableStateOf<String?>(null)
-        private set
-    var downloaded by mutableStateOf<File?>(null)
         private set
     var message by mutableStateOf<String?>(null)
 
-    private var downloadJob: Job? = null
+    init {
+        scope.launch { ReleaseUpdates.status.collect { status = it } }
+    }
 
-    fun check(manual: Boolean = false) {
+    fun check(context: Context) {
         if (checking) return
         checking = true
         scope.launch {
-            val latest = withContext(Dispatchers.IO) { runCatching { fetchLatest() }.getOrNull() }
-            checking = false
-            if (latest == null) {
-                if (manual) message = "Couldn't check for updates. Try again in a moment."
-                return@launch
-            }
-            if (isNewer(latest.version, BuildConfig.VERSION_NAME)) {
-                info = latest
-                error = null
-                visible = true
-            } else if (manual) {
-                message = "You're on the latest version (${BuildConfig.VERSION_NAME})."
-            }
-        }
-    }
-
-    fun download(context: Context) {
-        val update = info ?: return
-        if (downloading) return
-        downloading = true
-        error = null
-        progress = 0f
-        downloadJob = scope.launch {
-            val file = withContext(Dispatchers.IO) {
-                runCatching { downloadApk(context, update) { p -> progress = p } }.getOrNull()
-            }
-            downloading = false
-            downloadJob = null
-            if (file != null) {
-                downloaded = file
-                install(context)
-            } else {
-                error = "Download failed. Check your connection and try again."
+            try {
+                ReleaseUpdates.restore(context)
+                val result = ReleaseUpdates.check(context)
+                if (result.info != null) visible = true
+                else message = "SonicDash está actualizado."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IncompatibleRelease) {
+                message = e.message
+            } catch (_: Exception) {
+                message = "No se pudo consultar la actualización."
+            } finally {
+                checking = false
             }
         }
     }
 
-    fun cancelDownload() {
-        downloadJob?.cancel()
-        downloadJob = null
-        downloading = false
-        progress = 0f
-    }
-
-    fun install(context: Context) {
-        val file = downloaded ?: return
-        if (Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
-            error = "Allow installs from SonicDash, then tap Install again."
-            runCatching {
-                context.startActivity(
-                    Intent(
-                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:${context.packageName}"),
-                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                )
-            }
+    fun install(context: Context, auto: Boolean, checkpoint: () -> UpdatePlaybackResume?) {
+        val current = status
+        if (current.info == null || current.phase !in setOf(UpdatePhase.Ready, UpdatePhase.Confirm, UpdatePhase.Failed)) return
+        if (auto && (Build.VERSION.SDK_INT < 31 || current.phase != UpdatePhase.Ready || !ReleaseUpdates.allowed(context))) return
+        if (!ReleaseUpdates.allowed(context)) {
+            runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}"))) }
+            return
+        }
+        if (!UpdateResumeStore.save(context, current.versionCode, checkpoint())) {
+            error = "No se pudo guardar la reproducción. Vuelve a intentar."
             return
         }
         error = null
-        runCatching {
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        visible = false
+        val confirmation = if (current.phase == UpdatePhase.Confirm) ReleaseUpdates.takeConfirmation() else null
+        confirmOnForeground = !auto && confirmation == null
+        if (confirmation != null) {
+            runCatching { context.startActivity(confirmation) }.onFailure {
+                message = "No se pudo abrir el instalador. Vuelve a tocar la nube."
             }
-            context.startActivity(intent)
-        }.onFailure {
-            error = "Couldn't open the installer. Try again."
+        } else {
+            // On older Android, request confirmation from a user-initiated session.
+            scope.launch { ReleaseUpdates.submit(context, current, allowSilent = auto || current.phase == UpdatePhase.Ready) }
         }
     }
 
-    fun dismiss() {
-        if (!downloading) visible = false
-    }
+    fun dismiss() { visible = false }
+}
 
-    private fun fetchLatest(): UpdateInfo? {
-        val request = Request.Builder()
-            .url("https://api.github.com/repos/GeraldxDD/SonicDash/releases/latest")
-            .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "SonicDash/${BuildConfig.VERSION_NAME}")
-            .build()
-        Net.client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return null
-            val json = JSONObject(response.body?.string().orEmpty())
-            val tag = json.optString("tag_name").ifBlank { return null }
-            val version = tag.removePrefix("v").removePrefix("V").trim()
-            if (version.isBlank()) return null
-            val assets = json.optJSONArray("assets") ?: return null
-            var apkUrl: String? = null
-            var size = 0L
-            for (i in 0 until assets.length()) {
-                val asset = assets.optJSONObject(i) ?: continue
-                val name = asset.optString("name")
-                if (!name.endsWith(".apk", ignoreCase = true)) continue
-                val candidate = asset.optString("browser_download_url")
-                if (candidate.isBlank()) continue
-                if (apkUrl == null || name.equals("SonicDash.apk", ignoreCase = true)) {
-                    apkUrl = candidate
-                    size = asset.optLong("size")
-                }
-                if (name.equals("SonicDash.apk", ignoreCase = true)) break
-            }
-            val url = apkUrl ?: return null
-            return UpdateInfo(
-                version = version,
-                tag = tag,
-                notes = json.optString("body").orEmpty(),
-                apkUrl = url,
-                sizeBytes = size,
-            )
+@Composable
+internal fun UpdateCloud(state: UpdateState, modifier: Modifier, onClick: () -> Unit) {
+    val phase = state.status.phase
+    val active = phase == UpdatePhase.Downloading || phase == UpdatePhase.Installing
+    var pulse by remember { mutableStateOf(false) }
+    LaunchedEffect(active) {
+        pulse = false
+        while (active) {
+            pulse = !pulse
+            delay(2_000)
         }
     }
-
-    private suspend fun downloadApk(
-        context: Context,
-        update: UpdateInfo,
-        onProgress: (Float) -> Unit,
-    ): File {
-        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-        val target = File(dir, "SonicDash.apk")
-        if (target.exists()) target.delete()
-        val request = Request.Builder()
-            .url(update.apkUrl)
-            .header("User-Agent", "SonicDash/${BuildConfig.VERSION_NAME}")
-            .build()
-        Net.client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) error("HTTP ${response.code}")
-            val body = response.body ?: error("Empty download")
-            val total = body.contentLength().takeIf { it > 0 } ?: update.sizeBytes
-            body.byteStream().use { input ->
-                target.outputStream().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    var read: Int
-                    var done = 0L
-                    var lastTick = 0L
-                    while (input.read(buffer).also { read = it } > 0) {
-                        output.write(buffer, 0, read)
-                        done += read
-                        if (total > 0) {
-                            val p = (done.toFloat() / total).coerceIn(0f, 1f)
-                            val now = System.currentTimeMillis()
-                            if (now - lastTick > 80 || p >= 1f) {
-                                lastTick = now
-                                withContext(Dispatchers.Main) { onProgress(p) }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if (target.length() <= 0L) error("Empty download")
-        return target
+    val label = when (phase) {
+        UpdatePhase.Downloading -> "Descargando actualización: ${(state.progress * 100).toInt()}%"
+        UpdatePhase.Installing -> "Instalando actualización"
+        UpdatePhase.Confirm -> "Confirmar instalación de SonicDash"
+        UpdatePhase.Ready -> "Instalar actualización de SonicDash"
+        UpdatePhase.Failed -> "Reintentar actualización de SonicDash"
+        UpdatePhase.Idle -> return
+    }
+    Box(modifier.size(32.dp).clip(CircleShape)
+        .background(MaterialTheme.colorScheme.surface.copy(alpha = if (pulse) 0.85f else 0.5f))
+        .clickable(enabled = !active, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.Rounded.CloudDownload, contentDescription = label,
+            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (active && !pulse) 0.45f else 0.95f),
+            modifier = Modifier.size(18.dp))
     }
 }
 
@@ -296,8 +211,6 @@ fun isNewerVersion(remote: String, current: String): Boolean {
     return false
 }
 
-private fun isNewer(remote: String, current: String) = isNewerVersion(remote, current)
-
 private fun formatUpdateSize(bytes: Long): String = when {
     bytes <= 0L -> ""
     bytes >= 1024L * 1024L -> String.format("%.1f MB", bytes / (1024f * 1024f))
@@ -306,8 +219,7 @@ private fun formatUpdateSize(bytes: Long): String = when {
 }
 
 @Composable
-fun UpdateOverlay(state: UpdateState, backdrop: Backdrop) {
-    val context = LocalContext.current
+internal fun UpdateOverlay(state: UpdateState, backdrop: Backdrop, onInstall: () -> Unit) {
     val update = state.info
     val c = MaterialTheme.colorScheme
 
@@ -461,7 +373,7 @@ fun UpdateOverlay(state: UpdateState, backdrop: Backdrop) {
                     ) {
                         TextButton(
                             onClick = {
-                                if (state.downloading) state.cancelDownload() else state.dismiss()
+                                state.dismiss()
                             },
                         ) {
                             Text(
@@ -472,9 +384,7 @@ fun UpdateOverlay(state: UpdateState, backdrop: Backdrop) {
                         }
                         Spacer(Modifier.width(6.dp))
                         Button(
-                            onClick = {
-                                if (state.downloaded != null) state.install(context) else state.download(context)
-                            },
+                            onClick = onInstall,
                             enabled = !state.downloading,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = c.primary,
