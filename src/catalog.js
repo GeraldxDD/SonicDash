@@ -1,7 +1,12 @@
+import { alternateVersion, matchesSearch, rankRelevant, searchKey, uniqueRecordings, withoutSubstitutions } from './matching.js';
+
+export { searchKey } from './matching.js';
+
 const APP_NAME = 'MusicDash';
 const AUDIUS = 'https://api.audius.co/v1';
 const COMMONS = 'https://commons.wikimedia.org/w/api.php';
 const ARCHIVE = 'https://archive.org';
+const ITUNES = 'https://itunes.apple.com/search';
 
 export const TABS = {
   music: { label: 'Música', provider: 'Audius · Internet Archive' },
@@ -41,15 +46,18 @@ async function json(url, signal) {
   }
 }
 
-export function audiusTrack(track) {
+export function audiusTrack(track, includeVariants = false) {
   if (!/^[\w-]+$/.test(track?.id ?? '') || track.is_streamable !== true ||
       track.is_available === false || track.is_unlisted || track.is_scheduled_release ||
-      track.stream_conditions || track.access?.stream === false) return null;
+      track.stream_conditions || track.access?.stream === false || track.is_download_only ||
+      (!includeVariants && (track.remix_of?.tracks?.length || alternateVersion(track.title)))) return null;
   return {
     id: 'music:' + track.id,
     kind: 'audio',
     provider: 'Audius',
     title: track.title || "Pista sin título",
+    genre: track.genre,
+    verified: track.user?.is_verified === true,
     artist: track.user?.name || 'Artista de Audius',
     image: httpsUrl(track.artwork?.['480x480'] || track.artwork?.['150x150']),
     album: track.album_backlink && audiusAlbum(track.album_backlink, track.user?.name),
@@ -127,7 +135,8 @@ function archiveLicense(value) {
 }
 
 function archiveAlbum(row) {
-  if (!/^[\w.-]+$/.test(row.identifier ?? '') || !archiveLicense(row.licenseurl)) return null;
+  if (!/^[\w.-]+$/.test(row.identifier ?? '') || !archiveLicense(row.licenseurl) ||
+      alternateVersion(row.title) || /\b(?:podcasts?|radio show|radioshow|programa de radio)\b/i.test(row.title || '')) return null;
   const id = encodeURIComponent(row.identifier);
   return {
     id: 'archive:' + row.identifier, kind: 'album', provider: 'Internet Archive',
@@ -159,11 +168,6 @@ export function archiveTracks(album, data) {
         download: { url, extension: 'mp3' },
       };
     });
-}
-
-export function searchKey(value) {
-  return String(value ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 
 export function rankMatches(items, query) {
@@ -243,31 +247,75 @@ async function searchArchive(term, signal) {
     });
     for (const field of ['identifier', 'title', 'creator', 'date', 'licenseurl']) params.append('fl[]', field);
     const result = await json(ARCHIVE + '/advancedsearch.php?' + params, signal);
-    return rankMatches((result.response?.docs || []).map(archiveAlbum).filter(Boolean), term);
+    return rankRelevant((result.response?.docs || []).map(archiveAlbum).filter(Boolean), term);
   });
 }
 
 async function searchAudius(term, signal) {
-  return cached('music:' + term.toLowerCase(), signal, async () => {
-    const params = { app_name: APP_NAME, limit: 36 };
-    if (term) params.query = term;
+  const normalized = searchKey(term);
+  if (term && !normalized) return [];
+  return cached('music:' + normalized, signal, async () => {
+    const params = { app_name: APP_NAME, limit: 50 };
     const path = term ? '/tracks/search' : '/tracks/trending';
-    const read = (query) => json(serviceUrl(AUDIUS + path, query ? { ...params, query } : params), signal);
-    let tracks = (await read()).data || [];
-    const key = searchKey(term);
-    if (term && !tracks.some((track) => searchKey(track.title).includes(key))) {
-      const variants = [...new Set([key, term.replace(/\s+[-–—]\s+/, ' ')])]
-        .filter((query) => query && query !== term.toLowerCase() && query !== term);
-      if (variants.length) {
-        const extra = await read(variants[0]).catch((error) => {
-          if (signal?.aborted) throw error;
-          return { data: [] };
-        });
-        tracks = [...tracks, ...(extra.data || [])];
+    const result = await json(serviceUrl(AUDIUS + path, term ? { ...params, query: term } : params), signal);
+    return uniqueRecordings(rankRelevant((result.data || []).map((track) => audiusTrack(track)).filter(Boolean), term));
+  });
+}
+
+function musicLink(value) {
+  return httpsUrl(value, 'music.apple.com') || httpsUrl(value, 'itunes.apple.com');
+}
+
+export function officialRecording(row) {
+  const link = musicLink(row.trackViewUrl);
+  if (row.kind !== 'song' || !Number.isSafeInteger(row.trackId) ||
+      !row.trackName || !row.artistName || !link || alternateVersion(row.trackName)) return null;
+  return {
+    id: 'apple:' + row.trackId, title: row.trackName, artist: row.artistName,
+    edition: row.collectionName, albumLink: musicLink(row.collectionViewUrl),
+    image: httpsUrl(row.artworkUrl100), year: /^\d{4}/.exec(row.releaseDate || '')?.[0],
+    duration: Math.round((row.trackTimeMillis || 0) / 1000), link,
+  };
+}
+
+async function searchOfficial(term, signal) {
+  const normalized = searchKey(term);
+  if (!normalized) return [];
+  return cached('official:' + normalized, signal, async () => {
+    const result = await json(serviceUrl(ITUNES, {
+      term, media: 'music', entity: 'song', limit: 32,
+    }), signal);
+    return uniqueRecordings(rankRelevant((result.results || []).map(officialRecording).filter(Boolean), term));
+  });
+}
+
+async function findMusicVideos(term, signal) {
+  if (!term) return searchVideos('', signal);
+  let videos = [];
+  let initialError;
+  try {
+    videos = rankRelevant(await searchVideos(term, signal), term);
+  } catch (error) {
+    signal?.throwIfAborted();
+    initialError = error;
+  }
+  if (videos.length) return videos;
+  try {
+    const [best] = await searchOfficial(term, signal);
+    if (best) {
+      const phrase = matchesSearch({ title: best.artist }, term) ? best.artist : best.title;
+      if (searchKey(phrase) !== searchKey(term)) {
+        const videosForName = await searchVideos(phrase, signal);
+        return phrase === best.artist ? rankRelevant(videosForName, best.artist) :
+          videosForName.filter((video) => musicVideoMatch(best, [video]));
       }
     }
-    return rankMatches(unique(tracks.map(audiusTrack).filter(Boolean)), term);
-  });
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (initialError) throw error;
+  }
+  if (initialError) throw initialError;
+  return [];
 }
 
 function unique(items) {
@@ -277,16 +325,18 @@ function unique(items) {
 export async function loadCatalog(tab, query, signal) {
   const term = query.trim().replace(/\s+/g, ' ');
   const results = await Promise.allSettled([
-    tab === 'video' ? searchVideos(term, signal) : searchAudius(term, signal),
+    tab === 'video' ? findMusicVideos(term, signal) : searchAudius(term, signal),
     searchArchive(term, signal),
+    tab === 'music' ? searchOfficial(term, signal) : [],
   ]);
   signal?.throwIfAborted();
-  const [primary, archive] = results;
-  if (results.every(({ status }) => status === 'rejected') ||
-      (primary.status === 'rejected' && !archive.value?.length)) throw primary.reason;
-  const items = primary.value || [];
+  const [primary, archive, official] = results;
+  if (primary.status === 'rejected' && !archive.value?.length && !official.value?.length) throw primary.reason;
+  const originals = official.value || [];
+  const items = withoutSubstitutions(primary.value || [], originals);
   return {
-    items, partial: results.some(({ status }) => status === 'rejected'),
+    items, originals,
+    partial: results.some(({ status }) => status === 'rejected'),
     albums: rankMatches(unique([...items.map((item) => item.album).filter(Boolean), ...(archive.value || [])]), term),
   };
 }
@@ -302,7 +352,7 @@ export async function loadAlbum(album, signal) {
     }
     const data = await json(serviceUrl(AUDIUS + '/playlists/' + id + '/tracks', { app_name: APP_NAME }), signal);
     const raw = data.data || [];
-    return { tracks: raw.map(audiusTrack).filter(Boolean), count: album.count || raw.length };
+    return { tracks: raw.map((track) => audiusTrack(track, true)).filter(Boolean), count: album.count || raw.length };
   });
 }
 

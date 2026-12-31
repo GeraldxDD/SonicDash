@@ -1,15 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import { bestSource } from './catalog.js';
 import { createMixer, presets } from './audio.js';
+import { recoveryStep, listenedThreshold } from './recovery.js';
 
 function mediaSource(item) {
   const probe = document.createElement('video');
   return bestSource(item.sources, (type) => probe.canPlayType(type));
 }
 
-export function usePlayer({ onStarted, onFinished }) {
+export function usePlayer({ onListened, onFinished, onFailed }) {
   const media = useRef(null);
-  const started = useRef(null);
+  const listening = useRef({ counted: false, seconds: 0, last: null });
+  const attempt = useRef(0);
+  const timeout = useRef(null);
+  const wantsPlay = useRef(false);
+  const terminal = useRef(false);
   const context = useRef(null);
   const mixer = useRef(null);
   const pending = useRef(null);
@@ -17,6 +22,7 @@ export function usePlayer({ onStarted, onFinished }) {
   const [item, setItem] = useState(null);
   const [sourceId, setSourceId] = useState(null);
   const [cors, setCors] = useState(true);
+  const [refresh, setRefresh] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -25,7 +31,7 @@ export function usePlayer({ onStarted, onFinished }) {
   const [error, setError] = useState('');
   const sources = item?.sources;
   const source = sources?.find(({ id }) => id === sourceId);
-  const mediaKey = source ? item.id + ':' + cors : '';
+  const mediaKey = source ? item.id + ':' + source.id + ':' + cors + ':' + refresh : '';
   const effectsAvailable = !!source && cors && !!(window.AudioContext || window.webkitAudioContext);
 
   function activateAudio() {
@@ -40,13 +46,54 @@ export function usePlayer({ onStarted, onFinished }) {
     context.current?.resume().catch(() => {});
   }
 
+  function clearTimeoutForMedia() {
+    clearTimeout(timeout.current);
+    timeout.current = null;
+  }
+
+  function armTimeout(element) {
+    if (!wantsPlay.current || timeout.current) return;
+    timeout.current = setTimeout(() => {
+      timeout.current = null;
+      if (media.current === element && wantsPlay.current && !element.ended) recover(element);
+    }, 15_000);
+  }
+
   function play(element) {
-    const request = element.play();
-    request?.catch((result) => {
-      if (result.name === 'NotAllowedError' && media.current === element) {
+    wantsPlay.current = true;
+    armTimeout(element);
+    element.play()?.catch((result) => {
+      if (media.current !== element) return;
+      if (result.name === 'NotAllowedError') {
+        wantsPlay.current = false;
+        clearTimeoutForMedia();
         setError('Pulsa reproducir para iniciar el audio.');
+      } else if (result.name === 'NotSupportedError') {
+        recover(element);
       }
     });
+  }
+
+  function recover(element) {
+    if (media.current !== element || !element.getAttribute('src') || terminal.current) return;
+    clearTimeoutForMedia();
+    const step = recoveryStep(attempt.current, source?.url);
+    if (step && wantsPlay.current) {
+      // The same failed element can dispatch both an error event and a rejected play promise.
+      terminal.current = true;
+      attempt.current += 1;
+      pending.current = { time: element.currentTime || 0, play: true };
+      setCors(step.cors);
+      if (step.refresh) setRefresh((value) => value + 1);
+      setError('Reconectando con la fuente…');
+      return;
+    }
+    terminal.current = true;
+    wantsPlay.current = false;
+    element.pause();
+    setPlaying(false);
+    setError('Esta fuente no pudo reproducir la pista. Puedes reintentar o abrirla en su origen.');
+    onFailed(item);
   }
 
   useEffect(() => {
@@ -70,7 +117,15 @@ export function usePlayer({ onStarted, onFinished }) {
   useEffect(() => {
     const element = media.current;
     if (!element || !source?.url) return;
-    element.src = source.url;
+    terminal.current = false;
+    listening.current.last = null;
+    if (refresh && /^https:\/\//.test(source.url)) {
+      const url = new URL(source.url);
+      url.searchParams.set('_musicdash_retry', String(Date.now()));
+      element.src = url.href;
+    } else {
+      element.src = source.url;
+    }
     const start = pending.current;
     pending.current = null;
     function restoreTime() {
@@ -79,6 +134,7 @@ export function usePlayer({ onStarted, onFinished }) {
     element.addEventListener('loadedmetadata', restoreTime, { once: true });
     if (start?.play) play(element);
     return () => {
+      clearTimeoutForMedia();
       element.removeEventListener('loadedmetadata', restoreTime);
       element.pause();
       element.removeAttribute('src');
@@ -105,9 +161,17 @@ export function usePlayer({ onStarted, onFinished }) {
   function select(next) {
     const element = media.current;
     if (next.id === item?.id && element) {
-      setError('');
-      activateAudio();
-      play(element);
+      if (element.error || terminal.current) {
+        retry(element);
+      } else {
+        setError('');
+        activateAudio();
+        if (element.ended) {
+          listening.current = { counted: false, seconds: 0, last: null };
+          element.currentTime = 0;
+        }
+        play(element);
+      }
       return;
     }
     if (fileUrl.current && fileUrl.current !== next.sources?.[0]?.url) {
@@ -120,7 +184,9 @@ export function usePlayer({ onStarted, onFinished }) {
     setDuration(0);
     setCors(true);
     setItem(next);
-    started.current = null;
+    setRefresh(0);
+    attempt.current = 0;
+    listening.current = { counted: false, seconds: 0, last: null };
     activateAudio();
     pending.current = { time: 0, play: true };
     setSourceId(mediaSource(next)?.id);
@@ -149,33 +215,61 @@ export function usePlayer({ onStarted, onFinished }) {
     if (sourceId === id) return;
     const element = media.current;
     pending.current = { time: element?.currentTime || 0, play: !!element && !element.paused };
+    attempt.current = 0;
+    setCors(true);
+    setRefresh(0);
     if (pending.current.play) activateAudio();
     setError('');
     setSourceId(id);
   }
 
+  function retry(element) {
+    activateAudio();
+    setError('');
+    attempt.current = 0;
+    pending.current = { time: element.currentTime || 0, play: true };
+    setCors(true);
+    setRefresh((value) => value + 1);
+  }
+
+  function pause() {
+    wantsPlay.current = false;
+    clearTimeoutForMedia();
+    media.current?.pause();
+  }
+
   function togglePlayback() {
     const element = media.current;
     if (!element) return;
-    if (element.paused) {
+    if (element.error || terminal.current) {
+      retry(element);
+    } else if (element.paused) {
       setError('');
       activateAudio();
+      if (element.ended) {
+        listening.current = { counted: false, seconds: 0, last: null };
+        element.currentTime = 0;
+      }
       play(element);
     } else {
-      element.pause();
+      pause();
     }
   }
 
-  function onError(event) {
-    const element = event.currentTarget;
-    if (!element.getAttribute('src')) return;
-    if (cors && source?.url.startsWith('https:')) {
-      pending.current = { time: element.currentTime, play: true };
-      setCors(false);
-      return;
+  function updateListening(element) {
+    setTime(element.currentTime);
+    const state = listening.current;
+    const now = element.currentTime;
+    if (element.seeking) { state.last = null; return; }
+    if (!element.paused && state.last !== null) {
+      const jump = now - state.last;
+      if (jump > 0 && jump <= 2) state.seconds += jump;
     }
-    setPlaying(false);
-    setError('No se pudo reproducir este archivo. Prueba otra calidad o abre el enlace de origen.');
+    state.last = now;
+    if (!state.counted && state.seconds >= listenedThreshold(element.duration)) {
+      state.counted = true;
+      onListened(item);
+    }
   }
 
   function seek(value) {
@@ -186,18 +280,30 @@ export function usePlayer({ onStarted, onFinished }) {
     ref: media,
     crossOrigin: cors ? 'anonymous' : undefined,
     preload: 'metadata',
-    onError,
+    onError: (e) => recover(e.currentTarget),
     onLoadedMetadata: (e) => setDuration(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0),
-    onTimeUpdate: (e) => setTime(e.currentTarget.currentTime),
-    onPlay: () => setPlaying(true),
-    onPlaying: () => {
-      if (started.current !== item?.id) {
-        started.current = item?.id;
-        onStarted(item);
-      }
+    onTimeUpdate: (e) => updateListening(e.currentTarget),
+    onSeeking: () => { listening.current.last = null; },
+    onWaiting: (e) => armTimeout(e.currentTarget),
+    onPlay: (e) => {
+      wantsPlay.current = true;
+      setPlaying(true);
+      armTimeout(e.currentTarget);
     },
-    onPause: () => setPlaying(false),
+    onPlaying: () => {
+      clearTimeoutForMedia();
+      setError('');
+    },
+    onPause: (e) => {
+      if (e.currentTarget !== media.current) return;
+      listening.current.last = null;
+      clearTimeoutForMedia();
+      if (!e.currentTarget.error) wantsPlay.current = false;
+      setPlaying(false);
+    },
     onEnded: () => {
+      wantsPlay.current = false;
+      clearTimeoutForMedia();
       setPlaying(false);
       onFinished(item);
     },
@@ -206,6 +312,6 @@ export function usePlayer({ onStarted, onFinished }) {
   return {
     item, source, sources, mediaProps, mediaKey, playing, time, duration, volume,
     setVolume, levels, setLevels, effectsAvailable, error, select, openFile,
-    changeSource, togglePlayback, seek, pause: () => media.current?.pause(),
+    changeSource, togglePlayback, seek, pause,
   };
 }

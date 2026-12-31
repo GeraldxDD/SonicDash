@@ -8,14 +8,21 @@
 
 [**Abrir MusicDash en la web ↗**](https://geraldxdd.github.io/SonicDash/) · [**Descargar MusicDash.apk ↗**](https://github.com/GeraldxDD/SonicDash/releases/latest/download/MusicDash.apk) · [Versiones publicadas](https://github.com/GeraldxDD/SonicDash/releases)
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:cfd89c6faac51b294f311f4612be64438ae39e0b004ff8a865c37e8db5546bf5 -->
+
 ## Escuchar y guardar
 
-- **Música** reproduce audio de Audius e Internet Archive. Busca por canción, artista o álbum. Los álbumes de Audius muestran las pistas públicas disponibles; los de Internet Archive muestran sus MP3 abiertos en orden.
+- **Música** acepta títulos, cantantes, bandas y álbumes aunque falten tildes o haya errores de escritura. Las grabaciones del catálogo oficial se muestran en **Apple Music**, con enlaces a la pista y al álbum. La reproducción completa allí depende de tu región y tu cuenta. MusicDash no usa los adelantos como si fueran canciones completas.
+- **Dentro de MusicDash** se escuchan las pistas públicas de Audius y las grabaciones abiertas de Internet Archive. La búsqueda normal filtra mezclas, covers y remezclas identificadas y distingue las grabaciones disponibles dentro del reproductor. Los álbumes conservan las pistas reproducibles que ofrece su fuente.
 - **Videos** muestra videos musicales de Wikimedia Commons y sus resoluciones disponibles. **Música** permite escuchar un video sin mostrar la imagen. Cuando coincide un video con la canción y el artista, se ofrece el acceso desde el reproductor de audio.
-- **Favoritos** guarda los corazones dorados. **Modo silencioso inteligente** es opcional: recuerda búsquedas que terminan en reproducción, ordena las canciones por uso y permite iniciar una sesión con esas pistas. El historial queda en el dispositivo y se puede borrar en cualquier momento. Las búsquedas se envían a los catálogos consultados.
+- **Favoritos** guarda los corazones dorados. Después de que inicias la reproducción, la cola normal prioriza canciones buscadas y escuchadas varias veces. La reproducción automática no cuenta como una escucha nueva. Puedes desactivar o borrar el historial desde el menú de audio; se guarda solo en este dispositivo. Las búsquedas se envían a los catálogos consultados.
 - **Descargar música** y **Descargar video** aparecen para los MP3 abiertos de Internet Archive y los videos de Wikimedia Commons. Audius está disponible para escuchar. En Android, elige **Descargas** u otra carpeta fuera de la app en el selector del sistema; el archivo permanece tras desinstalar MusicDash. El límite por archivo es 250 MB. Consulta el origen y la licencia antes de redistribuirlo.
 
-Los catálogos contienen música nueva e histórica; la disponibilidad depende de lo que cada fuente tenga publicado. No se garantiza que todas las canciones tengan un video o un álbum completo. El volumen comienza al 100% y se puede amplificar al 300% con ecualizador de cinco bandas cuando la fuente es compatible. MusicDash no agrega anuncios.
+Los catálogos contienen música nueva e histórica. No se garantiza que todas las canciones tengan un video, un álbum completo o reproducción en MusicDash. El volumen comienza al 100% y se puede amplificar al 300% con ecualizador de cinco bandas cuando la fuente es compatible. MusicDash no agrega anuncios.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated:v1 -->
 

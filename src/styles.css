@@ -253,3 +253,11 @@ h1, h2, p { margin: 0; }
   .search { flex-basis: 100%; }
   .apk { margin-left: auto; padding: 7px 11px; }
 }
+
+.official .grid { margin-top: 12px; }
+.official-album { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-size: .76rem; margin-top: 8px; }
+.official-album:hover { text-decoration: underline; }
+.listening-settings { margin-top: 10px; border-top: 1px solid var(--border); padding-top: 8px; font-size: .8rem; }
+.listening-settings summary { cursor: pointer; }
+.listening-settings p { margin-bottom: 8px; }
+.listening-settings label { display: block; margin-bottom: 8px; }
