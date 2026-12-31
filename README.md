@@ -17,11 +17,17 @@
 
 Los catálogos contienen música nueva e histórica; la disponibilidad depende de lo que cada fuente tenga publicado. No se garantiza que todas las canciones tengan un video o un álbum completo. El volumen comienza al 100% y se puede amplificar al 300% con ecualizador de cinco bandas cuando la fuente es compatible. MusicDash no agrega anuncios.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:bde103ca43a825fc9f4eb1f22dc8443a788441421b3d5936a7d1067145ed008c -->
+
 ## Publicar la web en GitHub
 
-En el repositorio, selecciona **[Settings → Pages](https://github.com/GeraldxDD/SonicDash/settings/pages) → Source → GitHub Actions**. Después de fusionar a `main`, abre **[Actions → Publicar sitio web](https://github.com/GeraldxDD/SonicDash/actions/workflows/pages.yml) → Run workflow**. Para publicar automáticamente en cada cambio a `main`, crea la variable de repositorio `SONICDASH_PAGES=true` en **Settings → Secrets and variables → Actions → Variables**.
+En **[Settings → Pages](https://github.com/GeraldxDD/SonicDash/settings/pages) → Source**, selecciona **GitHub Actions** una sola vez. MusicDash se publica en cada cambio que entra a `main`. Si acabas de activar Pages, puedes lanzar el primer despliegue desde **[Actions → Publicar sitio web](https://github.com/GeraldxDD/SonicDash/actions/workflows/pages.yml) → Run workflow** seleccionando `main`.
 
-GitHub Pages publica la web; GitHub Packages aloja paquetes de software. Para destacar la web en la portada, puedes pegar la URL de Pages como **Website** en **About**.
+Cuando termine la ejecución, el sitio estará en [geraldxdd.github.io/SonicDash](https://geraldxdd.github.io/SonicDash/). Para mostrarlo junto al código, abre el engranaje de **About** y pega la URL en **Website**. **Packages** es el registro de paquetes de software de GitHub y no muestra sitios web.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ## Publicar la APK directa
 
