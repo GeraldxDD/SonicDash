@@ -11,15 +11,12 @@ import { LibraryView } from './components/LibraryView';
 import { LiquidGlassDefs } from './components/LiquidGlassDefs';
 import { MiniPlayerBar } from './components/MiniPlayerBar';
 import { MusicView } from './components/MusicView';
-import { SavedView } from './components/SavedView';
 import { SettingsView } from './components/SettingsView';
-import { ShortsView } from './components/ShortsView';
 import { TopBar } from './components/TopBar';
 import { WatchView } from './components/WatchView';
 import { useYtxStorage } from './hooks/useLocalStore';
 import {
   YTX_THEMES,
-  type DownloadJob,
   type FeedCategory,
   type NavTab,
   type StreamFormat,
@@ -29,13 +26,10 @@ import {
 import {
   prefetchAdFreeStream,
   resolveAdFreeDirectStream,
-  resolveClientDownloadUrl,
-  triggerBrowserDownload,
   warmMediaCdn,
 } from './utils/clientDownloader';
 import {
   loadRecommendationProfile,
-  rankAndDiversifyFeed,
   recordDislikeInteraction,
   recordLikeInteraction,
   recordSearchInteraction,
@@ -43,39 +37,14 @@ import {
   recordWatchInteraction,
 } from './utils/recommendationEngine';
 import { fetchLiveTotalVisits, recordOrFetchTotalVisits } from './utils/visitCounter';
-import { buildCleanDownloadFilename, extractYouTubeId } from './utils/formatters';
+import { extractYouTubeId } from './utils/formatters';
+import { prepareDeviceDownload } from './utils/deviceDownload';
+import { selectLikedQueue } from './utils/personalQueue';
 import {
   fetchFeedVideos,
-  fetchMusicFeed,
-  fetchServerDownloadJobs,
-  fetchShortsFeed,
   fetchVideoDetails,
-  isStaticHostingMode,
 } from './utils/ytxApi';
 import { loadYouTubeIframeApi, type YTPlayerInstance } from './utils/ytIframeApi';
-
-const CLIENT_DOWNLOADS_STORAGE_KEY = 'ytxtube_client_downloads_v1';
-
-function loadSavedClientDownloads(): DownloadJob[] {
-  try {
-    const raw = window.localStorage.getItem(CLIENT_DOWNLOADS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as DownloadJob[];
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter(
-        (j) =>
-          j &&
-          j.id &&
-          j.status === 'completed' &&
-          j.directUrl &&
-          !j.directUrl.toLowerCase().includes('googlevideo.com')
-      )
-      .slice(0, 30);
-  } catch {
-    return [];
-  }
-}
 
 export default function App() {
   const storage = useYtxStorage();
@@ -85,18 +54,7 @@ export default function App() {
 
   const [category, setCategory] = useState<FeedCategory>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [smartLoading, setSmartLoading] = useState(false);
   const smartQueue = useRef<VideoItem[] | null>(null);
-  const [lastMusicSearch, setLastMusicSearch] = useState(() => {
-    try { return localStorage.getItem('sonicdash_music_search') || ''; }
-    catch { return ''; }
-  });
-  useEffect(() => {
-    try {
-      if (lastMusicSearch) localStorage.setItem('sonicdash_music_search', lastMusicSearch);
-      else localStorage.removeItem('sonicdash_music_search');
-    } catch {}
-  }, [lastMusicSearch]);
   const musicRequest = useRef(0);
   const watchRequest = useRef(0);
   const audioHandoff = useRef<{ time: number; play: boolean }>({time: 0, play: true});
@@ -110,21 +68,11 @@ export default function App() {
   const loadingMoreFeedRef = useRef(false);
   const needsPersonalizedRefreshRef = useRef(false);
 
-  const [shorts, setShorts] = useState<VideoItem[]>([]);
-  const [shortsSeed, setShortsSeed] = useState(0);
-  const [shortsBatchKey, setShortsBatchKey] = useState(0);
-  const [loadingShorts, setLoadingShorts] = useState(false);
-  const [loadingMoreShorts, setLoadingMoreShorts] = useState(false);
-  const loadingMoreShortsRef = useRef(false);
-  const shortsPageRef = useRef(1);
-
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const musicYtHostRef = useRef<HTMLDivElement | null>(null);
   const musicYtPlayerRef = useRef<YTPlayerInstance | null>(null);
   const musicEngineRef = useRef<'audio' | 'yt'>('audio');
   const handleNextMusicRef = useRef<() => void>(() => {});
-  const [musicTracks, setMusicTracks] = useState<VideoItem[]>([]);
-  const [loadingMusic, setLoadingMusic] = useState(false);
   const [musicTrack, setMusicTrack] = useState<VideoItem | null>(null);
   const [musicAudioUrl, setMusicAudioUrl] = useState<string | undefined>(undefined);
   const [musicEngine, setMusicEngine] = useState<'audio' | 'yt'>('audio');
@@ -145,8 +93,6 @@ export default function App() {
   const [downloadModalVideo, setDownloadModalVideo] = useState<VideoItem | null>(null);
   const [downloadFormats, setDownloadFormats] = useState<StreamFormat[]>([]);
   const [loadingFormats, setLoadingFormats] = useState(false);
-  const [serverDownloadJobs, setServerDownloadJobs] = useState<DownloadJob[]>([]);
-  const [clientDownloadJobs, setClientDownloadJobs] = useState<DownloadJob[]>(() => loadSavedClientDownloads());
   const [toast, setToast] = useState<string | null>(null);
   const [totalVisits, setTotalVisits] = useState<number | null>(null);
 
@@ -176,15 +122,6 @@ export default function App() {
       if (count !== null) setTotalVisits(count);
     });
   }, [showSettings]);
-
-  useEffect(() => {
-    try {
-      const completed = clientDownloadJobs.filter((j) => j.status === 'completed' && j.directUrl);
-      window.localStorage.setItem(CLIENT_DOWNLOADS_STORAGE_KEY, JSON.stringify(completed.slice(0, 30)));
-    } catch {
-      return;
-    }
-  }, [clientDownloadJobs]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -311,116 +248,6 @@ export default function App() {
   useEffect(() => {
     void loadFeed(category, searchQuery, false);
   }, [category, searchQuery, loadFeed]);
-
-  const loadShorts = useCallback(async (seed: number, resetBatch = true) => {
-    setLoadingShorts(true);
-    shortsPageRef.current = seed + 1;
-    try {
-      const items = await fetchShortsFeed(seed);
-      setShorts(items);
-      if (resetBatch) {
-        setShortsBatchKey((k) => k + 1);
-      }
-      items.slice(0, 3).forEach((s) => {
-        if (s.id) prefetchAdFreeStream(s.id, 360);
-      });
-    } catch {
-
-    } finally {
-      setLoadingShorts(false);
-    }
-  }, []);
-
-  const handleLoadMoreShorts = useCallback(
-    async (currentShort?: VideoItem) => {
-      if (loadingMoreShortsRef.current || loadingShorts) return;
-      loadingMoreShortsRef.current = true;
-      setLoadingMoreShorts(true);
-      try {
-        const nextSeed = shortsPageRef.current;
-        shortsPageRef.current += 1;
-        const excludeIds = shorts.map((s) => s.id);
-        const more = await fetchShortsFeed(nextSeed, {
-          relatedTo: currentShort || shorts[shorts.length - 1] || null,
-          excludeIds,
-        });
-        if (more.length > 0) {
-          setShorts((prev) => {
-            const seen = new Set(prev.map((s) => s.id));
-            const unique = more.filter((s) => !seen.has(s.id));
-            if (unique[0]?.id) prefetchAdFreeStream(unique[0].id, 360);
-            return unique.length > 0 ? [...prev, ...unique] : prev;
-          });
-        }
-      } catch {
-
-      } finally {
-        loadingMoreShortsRef.current = false;
-        setLoadingMoreShorts(false);
-      }
-    },
-    [loadingShorts, shorts]
-  );
-
-  useEffect(() => {
-    if (activeTab === 'shorts' && shorts.length === 0) {
-      void loadShorts(shortsSeed, true);
-    }
-  }, [activeTab, shorts.length, shortsSeed, loadShorts]);
-
-  const loadMusic = useCallback(async (q = '') => {
-    setLoadingMusic(true);
-    try {
-      const items = await fetchMusicFeed(q);
-      setMusicTracks(items);
-    } catch {
-
-    } finally {
-      setLoadingMusic(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (activeTab === 'music' && musicTracks.length === 0) {
-      void loadMusic('');
-    }
-  }, [activeTab, musicTracks.length, loadMusic]);
-
-  const fetchServerDownloads = useCallback(async () => {
-    try {
-      const jobs = await fetchServerDownloadJobs();
-      setServerDownloadJobs(jobs);
-    } catch {
-
-    }
-  }, []);
-
-  useEffect(() => {
-    void fetchServerDownloads();
-  }, [fetchServerDownloads]);
-
-  const allDownloadJobs = useMemo(
-    () => [...clientDownloadJobs, ...serverDownloadJobs].sort((a, b) => b.createdAt - a.createdAt),
-    [clientDownloadJobs, serverDownloadJobs]
-  );
-
-  const activeServerDownloadsCount = useMemo(
-    () => serverDownloadJobs.filter((j) => j.status !== 'completed' && j.status !== 'error').length,
-    [serverDownloadJobs]
-  );
-
-  const activeDownloadsCount = useMemo(
-    () => allDownloadJobs.filter((j) => j.status !== 'completed' && j.status !== 'error').length,
-    [allDownloadJobs]
-  );
-
-  useEffect(() => {
-    if (activeServerDownloadsCount === 0) return;
-    const id = window.setInterval(() => {
-      void fetchServerDownloads();
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [activeServerDownloadsCount, fetchServerDownloads]);
 
   const pauseAllMusic = useCallback(() => {
     if (audioRef.current && !audioRef.current.paused) {
@@ -550,7 +377,7 @@ export default function App() {
   );
 
   const playMusicTrack = useCallback(
-    async (track: VideoItem, switchToMusicTab = true, restore?: { time: number; play: boolean }) => {
+    async (track: VideoItem, expand = true, restore?: { time: number; play: boolean }) => {
       const request = ++musicRequest.current;
       ++watchRequest.current;
       pauseAllMusic();
@@ -560,10 +387,7 @@ export default function App() {
       setWatchOpen(false);
       setActiveWatchVideo(null);
       setShowSettings(false);
-      if (switchToMusicTab) {
-        setMusicCollapsed(false);
-        setActiveTab('music');
-      }
+      if (expand) setMusicCollapsed(false);
       setMusicTrack(track);
       setMusicTime(restore?.time ?? 0);
       setMusicDuration(track.durationSec || 0);
@@ -660,41 +484,59 @@ export default function App() {
     }
   }, []);
 
-  const handleNextMusic = useCallback(() => {
-    if (smartQueue.current) {
-      const next = smartQueue.current.shift();
-      if (next) {
-        if (next.isMusic) void playMusicTrack(next, false);
-        else void openVideo(next);
-      } else setMusicPlaying(false);
+  const showMusicPlayer = Boolean(musicTrack && !musicCollapsed && !showSettings && !watchOpen);
+  const showMusicMini = Boolean(musicTrack && !showMusicPlayer);
+  const miniProgress = musicDuration > 0 ? musicTime / musicDuration : 0;
+
+  const playPersonal = () => {
+    const queue = selectLikedQueue(storage.likedVideos, loadRecommendationProfile(), storage.dislikedIds);
+    const first = queue.shift();
+    if (!first) {
+      showToast('Marca algún video o canción con Me gusta para reproducirlo aquí.');
       return;
     }
-    if (musicTracks.length === 0) return;
-    const idx = musicTrack ? musicTracks.findIndex((t) => t.id === musicTrack.id) : -1;
-    const next = musicTracks[(idx + 1) % musicTracks.length];
-    if (next) void playMusicTrack(next, false);
-  }, [musicTrack, musicTracks, openVideo, playMusicTrack]);
+    smartQueue.current = queue;
+    if (first.isMusic) void playMusicTrack(first);
+    else void openVideo(first);
+  };
 
+  const takeNextFavorite = () => {
+    // Check the current likes too: users can remove a favorite from the library while listening.
+    const queue = smartQueue.current;
+    while (queue?.length) {
+      const next = queue.shift()!;
+      if (storage.likedVideos.some((item) => item.id === next.id) && !storage.dislikedIds.includes(next.id)) {
+        return next;
+      }
+    }
+  };
+
+  const handleNextMusic = () => {
+    const next = takeNextFavorite();
+    if (next?.isMusic) void playMusicTrack(next, false);
+    else if (next) void openVideo(next, showMusicPlayer);
+  };
   useEffect(() => {
-    handleNextMusicRef.current = handleNextMusic;
-  }, [handleNextMusic]);
+    handleNextMusicRef.current = () => {
+      setMusicPlaying(false);
+      handleNextMusic();
+    };
+  });
 
-  const handlePrevMusic = useCallback(() => {
-    if (musicTracks.length === 0) return;
-    const idx = musicTrack ? musicTracks.findIndex((t) => t.id === musicTrack.id) : 0;
-    const prev = musicTracks[(idx - 1 + musicTracks.length) % musicTracks.length];
-    if (prev) void playMusicTrack(prev, false);
-  }, [musicTrack, musicTracks, playMusicTrack]);
-
+  const formatRequest = useRef(0);
   const fetchFormatsForDownload = useCallback(
     async (video: VideoItem, forceReload = false) => {
+      const request = ++formatRequest.current;
+      const formatsFor = (formats: StreamFormat[]) => video.isMusic
+        ? formats.filter((format) => !format.hasVideo)
+        : formats;
       if (
         !forceReload &&
         watchDetails &&
         watchDetails.video.id === video.id &&
         watchDetails.downloadFormats.length > 0
       ) {
-        setDownloadFormats(watchDetails.downloadFormats);
+        setDownloadFormats(formatsFor(watchDetails.downloadFormats));
         setLoadingFormats(false);
         return;
       }
@@ -702,11 +544,11 @@ export default function App() {
       setDownloadFormats([]);
       try {
         const details = await fetchVideoDetails(video.id, video);
-        setDownloadFormats(details.downloadFormats);
+        if (request === formatRequest.current) setDownloadFormats(formatsFor(details.downloadFormats));
       } catch {
-        setDownloadFormats([]);
+        if (request === formatRequest.current) setDownloadFormats([]);
       } finally {
-        setLoadingFormats(false);
+        if (request === formatRequest.current) setLoadingFormats(false);
       }
     },
     [watchDetails]
@@ -720,161 +562,17 @@ export default function App() {
     [fetchFormatsForDownload]
   );
 
-  const runClientDownload = useCallback(
-    async (video: VideoItem, format: StreamFormat) => {
-      const jobId = `cdl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      const ext = format.hasVideo ? 'mp4' : 'mp3';
-      const fileName = buildCleanDownloadFilename(video.title || video.id, ext);
-
-      const initialJob: DownloadJob = {
-        id: jobId,
-        videoId: video.id,
-        title: video.title,
-        channel: video.channel,
-        thumbnail: video.thumbnail,
-        durationText: video.durationText,
-        qualityLabel: format.qualityLabel,
-        container: format.hasVideo ? 'MP4' : 'MP3',
-        mediaType: format.hasVideo ? 'video' : 'music',
-        status: 'fetching',
-        progress: 12,
-        downloadedBytes: 0,
-        totalBytes: format.estimatedBytes,
-        statusDetail: 'Connecting to media CDN...',
-        fileName,
-        createdAt: Date.now(),
-      };
-
-      setClientDownloadJobs((prev) => [initialJob, ...prev]);
-      showToast(`Preparing ${format.qualityLabel} download · Check Saved tab`);
-
-      try {
-        const result = await resolveClientDownloadUrl(
-          video.id,
-          { isAudio: !format.hasVideo, height: format.height },
-          (statusDetail, progress) => {
-            setClientDownloadJobs((prev) =>
-              prev.map((j) =>
-                j.id === jobId
-                  ? {
-                      ...j,
-                      status: progress >= 50 ? 'downloading' : 'fetching',
-                      progress,
-                      downloadedBytes: Math.round((format.estimatedBytes * progress) / 100),
-                      statusDetail,
-                    }
-                  : j
-              )
-            );
-          }
-        );
-
-        const resolvedTitle =
-          video.title && video.title !== 'YouTube Video' && video.title !== 'Loading YouTube video...'
-            ? video.title
-            : result.title || video.title || video.id;
-        const finalExt = result.container.toLowerCase();
-        const finalQuality = result.qualityLabel || format.qualityLabel;
-        const finalFileName = buildCleanDownloadFilename(resolvedTitle, finalExt);
-
-        setClientDownloadJobs((prev) =>
-          prev.map((j) =>
-            j.id === jobId
-              ? {
-                  ...j,
-                  title: resolvedTitle,
-                  qualityLabel: finalQuality,
-                  status: 'completed',
-                  progress: 100,
-                  downloadedBytes: format.estimatedBytes,
-                  statusDetail: `Ready (${result.source})`,
-                  container: result.container,
-                  fileName: finalFileName,
-                  directUrl: result.downloadUrl,
-                }
-              : j
-          )
-        );
-
-        triggerBrowserDownload(result.downloadUrl, finalFileName, {
-          isStatic: isStaticHostingMode(),
-        });
-        showToast(`Download ready · ${finalFileName}`);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Download failed';
-        setClientDownloadJobs((prev) =>
-          prev.map((j) =>
-            j.id === jobId
-              ? { ...j, status: 'error', progress: 0, statusDetail: msg, error: msg }
-              : j
-          )
-        );
-        showToast('Download mirror busy — try another quality or retry');
-      }
-    },
-    [showToast]
-  );
-
-  const handleStartDownload = useCallback(
-    async (format: StreamFormat) => {
-      if (!downloadModalVideo) return;
-      const video = downloadModalVideo;
-      recordWatchInteraction(video, 5);
-      needsPersonalizedRefreshRef.current = true;
-
-      if (format.needsClientExtractor || isStaticHostingMode()) {
-        void runClientDownload(video, format);
-        return;
-      }
-
-      try {
-        const res = await fetch('/api/downloads', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            videoId: video.id,
-            title: video.title,
-            channel: video.channel,
-            thumbnail: video.thumbnail,
-            durationText: video.durationText,
-            itag: format.itag,
-            audioItag: format.audioItag,
-            qualityLabel: format.qualityLabel,
-            container: format.container,
-            estimatedBytes: format.estimatedBytes,
-            mediaType: format.hasVideo ? 'video' : 'music',
-          }),
-        });
-        if (res.ok) {
-          await fetchServerDownloads();
-          showToast(`Downloading ${format.qualityLabel} · Check Saved tab`);
-          return;
-        }
-      } catch {
-
-      }
-
-      void runClientDownload(video, format);
-    },
-    [downloadModalVideo, fetchServerDownloads, runClientDownload, showToast]
-  );
-
-  const handleDeleteDownload = useCallback(
-    async (jobId: string) => {
-      if (clientDownloadJobs.some((j) => j.id === jobId)) {
-        setClientDownloadJobs((prev) => prev.filter((j) => j.id !== jobId));
-        return;
-      }
-      await fetch(`/api/downloads/${encodeURIComponent(jobId)}`, { method: 'DELETE' }).catch(() => {});
-      setServerDownloadJobs((prev) => prev.filter((j) => j.id !== jobId));
-    },
-    [clientDownloadJobs]
-  );
+  const playSelection = (item: VideoItem) => {
+    smartQueue.current = null;
+    if (item.isMusic) void playMusicTrack(item);
+    else void openVideo(item);
+  };
 
   const handleSearchSubmit = useCallback(
     (q: string) => {
       const directId = extractYouTubeId(q);
       if (directId) {
+        smartQueue.current = null;
         storage.addSearchQuery(q);
         void openVideo({
           id: directId,
@@ -890,12 +588,12 @@ export default function App() {
         return;
       }
       if (q) {
-        smartQueue.current = null;
         storage.addSearchQuery(q);
         recordSearchInteraction(q);
         needsPersonalizedRefreshRef.current = true;
       }
       setSearchQuery(q);
+      setMusicCollapsed(true);
       setWatchOpen(false);
       setShowSettings(false);
       setActiveTab('home');
@@ -906,6 +604,7 @@ export default function App() {
   const handleSelectTab = (tab: NavTab) => {
     setShowSettings(false);
     setWatchOpen(false);
+    setMusicCollapsed(true);
     setActiveTab(tab);
     if (tab === 'home' && !searchQuery && needsPersonalizedRefreshRef.current) {
       needsPersonalizedRefreshRef.current = false;
@@ -924,37 +623,6 @@ export default function App() {
     return new Set(wl?.videoIds || []);
   }, [storage.playlists]);
 
-  const showMusicMini = Boolean(musicTrack && (musicCollapsed || activeTab !== 'music' || showSettings || watchOpen));
-  const miniProgress = musicDuration > 0 ? musicTime / musicDuration : 0;
-
-  const playPersonal = async (music: boolean) => {
-    if (smartLoading) return;
-    const query = (music ? lastMusicSearch : searchQuery).trim() || storage.searchHistory[0];
-    const previousMusicRequest = musicRequest.current;
-    const previousWatchRequest = watchRequest.current;
-    setSmartLoading(true);
-    try {
-      const searched = query ? await (music
-        ? fetchMusicFeed(query, true)
-        : fetchFeedVideos('all', query, { noSearchFallback: true })) : [];
-      if (musicRequest.current !== previousMusicRequest || watchRequest.current !== previousWatchRequest) return;
-      const candidates = [...searched, ...storage.history.filter((item) => Boolean(item.isMusic) === music)]
-        .map((item) => ({ ...item, isMusic: music }));
-      const profile = loadRecommendationProfile();
-      const queue = rankAndDiversifyFeed(candidates, { ...profile, watchedIds: [] }).slice(0, 16);
-      const first = queue.shift();
-      if (!first) {
-        showToast('Busca o reproduce algo primero.');
-        return;
-      }
-      smartQueue.current = queue;
-      if (music) void playMusicTrack(first, true);
-      else void openVideo(first);
-    } finally {
-      setSmartLoading(false);
-    }
-  };
-
   useEffect(() => {
     const element = audioRef.current;
     return () => releaseMediaSession(element);
@@ -970,6 +638,7 @@ export default function App() {
     setSearchQuery(saved.query);
     const media = saved.media;
     if (!media) return;
+    smartQueue.current = saved.queue ?? null;
     const handoff = { time: media.time, play: media.playing };
     if (media.music) {
       setMusicCollapsed(!media.expanded);
@@ -983,6 +652,7 @@ export default function App() {
     const item = activeWatchVideo ?? musicTrack;
     const checkpoint: WebCheckpoint = { version, tab: activeTab, query: searchQuery };
     if (!item) return checkpoint;
+    if (smartQueue.current) checkpoint.queue = smartQueue.current;
     const video = activeWatchVideo ? document.querySelector<HTMLVideoElement>('[data-sonicdash-watch]') : null;
     const audio = !activeWatchVideo && musicEngineRef.current === 'audio' ? audioRef.current : null;
     const time = video?.currentTime ?? audio?.currentTime ?? musicTime;
@@ -990,18 +660,16 @@ export default function App() {
       item, time: Number.isFinite(time) ? Math.max(0, time) : 0,
       playing: video ? !video.paused : audio ? !audio.paused : !activeWatchVideo && musicPlaying,
       music: !activeWatchVideo,
-      expanded: activeWatchVideo ? watchOpen : !musicCollapsed && activeTab === 'music',
+      expanded: activeWatchVideo ? watchOpen : showMusicPlayer,
     };
     return checkpoint;
   }, () => {
     const mediaPlaying = Array.from(document.querySelectorAll<HTMLMediaElement>('audio,video'))
       .some((element) => !element.paused && !element.ended);
-    return activeTab !== 'shorts' && !mediaPlaying && !musicPlaying && !loadingWatch &&
-      !downloadModalVideo && activeDownloadsCount === 0 &&
+    return !mediaPlaying && !musicPlaying && !(activeWatchVideo && loadingWatch) &&
+      !downloadModalVideo &&
       !document.activeElement?.matches('input,textarea,select,[contenteditable=true]');
   });
-
-  const hideTopBar = activeTab === 'shorts' && !showSettings && !watchOpen;
 
   return (
     <div className="min-h-screen bg-[var(--ytx-bg)] text-[var(--ytx-text)]">
@@ -1026,7 +694,7 @@ export default function App() {
         }}
         onEnded={() => {
           if (musicEngineRef.current !== 'audio') return;
-          if (storage.settings.autoplayEnabled) handleNextMusic();
+          if (storage.settings.autoplayEnabled) handleNextMusicRef.current();
           else setMusicPlaying(false);
         }}
         onPlay={(event) => {
@@ -1050,32 +718,31 @@ export default function App() {
         className="pointer-events-none fixed -top-[9999px] -left-[9999px] h-px w-px opacity-0"
       />
 
-      {!hideTopBar && (
-        <TopBar
-          updateState={webUpdate.state}
-          onApplyUpdate={webUpdate.apply}
-          searchQuery={searchQuery}
-          searchHistory={storage.searchHistory}
-          onSearchSubmit={handleSearchSubmit}
-          onRemoveHistory={storage.removeSearchQuery}
-          onLogoClick={() => {
-            setSearchQuery('');
-            setCategory('all');
-            setWatchOpen(false);
-            setShowSettings(false);
-            setActiveTab('home');
-          }}
-        />
-      )}
+      <TopBar
+        updateState={webUpdate.state}
+        onApplyUpdate={webUpdate.apply}
+        searchQuery={searchQuery}
+        searchHistory={storage.searchHistory}
+        onSearchSubmit={handleSearchSubmit}
+        onRemoveHistory={storage.removeSearchQuery}
+        onLogoClick={() => {
+          setSearchQuery('');
+          setCategory('all');
+          setMusicCollapsed(true);
+          setWatchOpen(false);
+          setShowSettings(false);
+          setActiveTab('home');
+        }}
+      />
 
-      <div hidden={showSettings || watchOpen || !['home', 'music'].includes(activeTab)}
+      <div hidden={showSettings || watchOpen || showMusicPlayer || activeTab !== 'home'}
         className="mx-auto max-w-[1440px] px-5 pt-4 lg:px-8">
-        <button type="button" disabled={smartLoading} onClick={() => void playPersonal(activeTab === 'music')}
+        <button type="button" onClick={playPersonal}
           className="rounded-xl bg-[var(--ytx-surface-2)] px-4 py-2 font-bold">
-          {smartLoading ? 'Buscando…' : 'REPRODUCIR'}
+          REPRODUCIR
         </button>
       </div>
-      <div hidden={showSettings || watchOpen || musicCollapsed || activeTab !== 'music' || !musicTrack}
+      <div hidden={!showMusicPlayer}
         className="mx-auto max-w-[1440px] px-5 lg:px-8">
         <label className="flex flex-wrap items-center gap-2">
           Calidad de audio
@@ -1109,10 +776,11 @@ export default function App() {
             )}
             isWatchLater={watchLaterIds.has(activeWatchVideo.id)}
             compact={!watchOpen}
-            suspended={activeTab === 'shorts' && !watchOpen}
+            suspended={false}
+            showRelated={smartQueue.current === null}
             onMinimize={() => setWatchOpen(false)}
             onExpand={() => { setShowSettings(false); setWatchOpen(true); }}
-            onClose={() => { ++watchRequest.current; setActiveWatchVideo(null); setWatchOpen(false); }}
+            onClose={() => { ++watchRequest.current; smartQueue.current = null; setActiveWatchVideo(null); setWatchOpen(false); }}
             onSelectVideo={(v) => { smartQueue.current = null; void openVideo(v); }}
             onOpenDownload={() =>
               void openDownloadModal({
@@ -1130,7 +798,7 @@ export default function App() {
                     : activeWatchVideo.channel,
               })
             }
-            onOpenInMusic={(v) => void playMusicTrack(v, true)}
+            onOpenInMusic={(v) => { smartQueue.current = null; void playMusicTrack(v); }}
             onToggleLike={() => {
               const target = watchDetails?.video || activeWatchVideo;
               const willLike = !likedIds.has(target.id);
@@ -1161,8 +829,11 @@ export default function App() {
             onToggleWatchLater={() => storage.toggleWatchLater(watchDetails?.video || activeWatchVideo)}
             onAutoNext={(related) => {
               if (smartQueue.current) {
-                const next = smartQueue.current.shift();
-                if (next) void openVideo(next, watchOpen);
+                const next = takeNextFavorite();
+                if (next?.isMusic) {
+                  setMusicCollapsed(!watchOpen);
+                  void playMusicTrack(next, watchOpen);
+                } else if (next) void openVideo(next, watchOpen);
                 return Boolean(next);
               }
               if (related) void openVideo(related, watchOpen);
@@ -1178,7 +849,6 @@ export default function App() {
             totalVisits={totalVisits}
             historyCount={storage.history.length}
             likedCount={storage.likedVideos.length}
-            downloadsCount={allDownloadJobs.length}
             onUpdateSettings={storage.updateSettings}
             onClearHistory={() => {
               storage.clearHistory();
@@ -1186,10 +856,29 @@ export default function App() {
             }}
             onClearSearchHistory={() => {
               storage.clearSearchHistory();
-              setLastMusicSearch('');
               showToast('Search history cleared');
             }}
             onBack={() => setShowSettings(false)}
+          />
+        ) : showMusicPlayer && musicTrack ? (
+          <MusicView
+            currentTrack={musicTrack}
+            showReferences={smartQueue.current === null}
+            onMinimize={() => setMusicCollapsed(true)}
+            isPlaying={musicPlaying}
+            currentTime={musicTime}
+            duration={musicDuration}
+            likedIds={likedIds}
+            onSelectTrack={(t) => { smartQueue.current = null; void playMusicTrack(t); }}
+            onTogglePlay={toggleMusicPlay}
+            onSeek={seekMusic}
+            onNext={smartQueue.current?.length ? handleNextMusic : undefined}
+            onToggleLike={(t) => {
+              const item = { ...t, isMusic: true };
+              storage.toggleLike(item);
+              recordLikeInteraction(item, !likedIds.has(item.id));
+            }}
+            onDownloadTrack={(t) => void openDownloadModal({ ...t, isMusic: true })}
           />
         ) : activeTab === 'home' ? (
           <HomeView
@@ -1216,68 +905,14 @@ export default function App() {
             onLoadMore={() => void handleLoadMoreFeed()}
             onClearSearch={() => setSearchQuery('')}
           />
-        ) : activeTab === 'music' ? (
-          <MusicView
-            tracks={musicTracks}
-            currentTrack={musicTrack}
-            collapsed={musicCollapsed}
-            onMinimize={() => setMusicCollapsed(true)}
-            audioUrl={musicAudioUrl}
-            isPlaying={musicPlaying}
-            currentTime={musicTime}
-            duration={musicDuration}
-            isLoadingTracks={loadingMusic}
-            likedIds={likedIds}
-            onSearchMusic={(q) => {
-              if (q.trim()) {
-                setLastMusicSearch(q.trim());
-                recordSearchInteraction(q);
-              }
-              void loadMusic(q);
-            }}
-            onSelectTrack={(t) => { smartQueue.current = null; void playMusicTrack(t, true); }}
-            onTogglePlay={toggleMusicPlay}
-            onSeek={seekMusic}
-            onNext={handleNextMusic}
-            onPrev={handlePrevMusic}
-            onToggleLike={(t) => storage.toggleLike(t)}
-            onDownloadTrack={(t) => void openDownloadModal(t)}
-          />
-        ) : activeTab === 'shorts' ? (
-          <ShortsView
-            shorts={shorts}
-            batchKey={shortsBatchKey}
-            isLoading={loadingShorts}
-            isLoadingMore={loadingMoreShorts}
-            likedIds={likedIds}
-            dislikedIds={dislikedIds}
-            subscribedNames={subscribedNames}
-            onRefreshBatch={() => {
-              const nextSeed = shortsSeed + 1;
-              setShortsSeed(nextSeed);
-              void loadShorts(nextSeed, true);
-            }}
-            onLoadMoreShorts={(currentShort) => void handleLoadMoreShorts(currentShort)}
-            onToggleLike={(v) => storage.toggleLike(v)}
-            onToggleDislike={(id) => storage.toggleDislike(id)}
-            onToggleSubscribe={(v) =>
-              storage.toggleSubscribe({
-                id: v.channelId,
-                name: v.channel,
-                avatar: v.avatar,
-              })
-            }
-            onOpenRelated={(video) => { setActiveTab('home'); void openVideo(video); }}
-            onDownloadShort={(v) => void openDownloadModal(v)}
-          />
-        ) : activeTab === 'library' ? (
+        ) : (
           <LibraryView
             onOpenSettings={() => setShowSettings(true)}
             history={storage.history}
             likedVideos={storage.likedVideos}
             subscriptions={storage.subscriptions}
             playlists={storage.playlists}
-            onSelectVideo={(v) => { smartQueue.current = null; void openVideo(v); }}
+            onSelectVideo={playSelection}
             onClearHistory={() => {
               storage.clearHistory();
               showToast('Watch history cleared');
@@ -1287,12 +922,6 @@ export default function App() {
               storage.createPlaylist(name);
               showToast(`Created playlist "${name}"`);
             }}
-          />
-        ) : (
-          <SavedView
-            jobs={allDownloadJobs}
-            onDeleteJob={(id) => void handleDeleteDownload(id)}
-            onGoExplore={() => setActiveTab('home')}
           />
         )}
       </main>
@@ -1308,12 +937,11 @@ export default function App() {
               styleMode={storage.settings.miniPlayerStyle}
               isMusicMode
               onTogglePlay={toggleMusicPlay}
-              onNext={handleNextMusic}
+              onNext={smartQueue.current?.length ? handleNextMusic : undefined}
               onExpand={() => {
                 setShowSettings(false);
                 setWatchOpen(false);
                 setMusicCollapsed(false);
-                setActiveTab('music');
               }}
               onClose={() => {
                 ++musicRequest.current;
@@ -1330,7 +958,6 @@ export default function App() {
         <GlassNavBar
           activeTab={activeTab}
           onSelectTab={handleSelectTab}
-          activeDownloadsCount={activeDownloadsCount}
         />
       </div>
 
@@ -1342,7 +969,7 @@ export default function App() {
             isLoadingFormats={loadingFormats}
             onClose={() => setDownloadModalVideo(null)}
             onRetry={() => void fetchFormatsForDownload(downloadModalVideo, true)}
-            onStartDownload={handleStartDownload}
+            onPrepareDownload={(format, signal) => prepareDeviceDownload(downloadModalVideo, format, signal)}
           />
         )}
       </AnimatePresence>

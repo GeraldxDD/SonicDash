@@ -7,9 +7,8 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   const revision = process.env.GITHUB_SHA;
-  const apkKind = process.env.VITE_SONICDASH_APK_KIND;
   const buildId = revision && /^[a-f0-9]{40}$/.test(revision)
-    ? revision + (apkKind === 'official' ? '-official' : '')
+    ? revision
     : randomUUID();
   return {
     base: process.env.GITHUB_PAGES === 'true' ? './' : '/',

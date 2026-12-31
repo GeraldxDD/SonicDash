@@ -1,4 +1,4 @@
-export type NavTab = 'home' | 'music' | 'shorts' | 'library' | 'saved';
+export type NavTab = 'home' | 'library';
 
 export type FeedCategory = 'all' | 'today' | 'videos' | 'music' | 'gaming' | 'tech' | 'subscribed';
 

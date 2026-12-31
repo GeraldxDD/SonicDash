@@ -196,7 +196,7 @@ export function LibraryView({
           <EmptyCard
             icon={Users}
             title="No channel subscriptions yet"
-            description="Subscribe to creators on the Watch screen or in Shorts to follow them locally without an account."
+            description="Subscribe to creators on the Watch screen to follow them locally without an account."
           />
         ) : (
           <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">

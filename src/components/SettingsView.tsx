@@ -30,7 +30,6 @@ interface SettingsViewProps {
   totalVisits: number | null;
   historyCount: number;
   likedCount: number;
-  downloadsCount: number;
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
   onClearHistory: () => void;
   onClearSearchHistory: () => void;
@@ -44,7 +43,6 @@ export function SettingsView({
   totalVisits,
   historyCount,
   likedCount,
-  downloadsCount,
   onUpdateSettings,
   onClearHistory,
   onClearSearchHistory,
@@ -378,7 +376,7 @@ export function SettingsView({
                     Storage Usage
                   </div>
                   <div className="font-mono-num text-xs text-[var(--ytx-text-muted)]">
-                    {historyCount} history · {likedCount} liked · {downloadsCount} downloads
+                    {historyCount} history · {likedCount} liked
                   </div>
                 </div>
               </div>
