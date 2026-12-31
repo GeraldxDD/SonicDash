@@ -7,8 +7,9 @@ function mediaSource(item) {
   return bestSource(item.sources, (type) => probe.canPlayType(type));
 }
 
-export function usePlayer() {
+export function usePlayer({ onStarted, onFinished }) {
   const media = useRef(null);
+  const started = useRef(null);
   const context = useRef(null);
   const mixer = useRef(null);
   const pending = useRef(null);
@@ -119,14 +120,10 @@ export function usePlayer() {
     setDuration(0);
     setCors(true);
     setItem(next);
-    if (next.kind !== 'youtube') {
-      activateAudio();
-      pending.current = { time: 0, play: true };
-      setSourceId(mediaSource(next)?.id);
-    } else {
-      pending.current = null;
-      setSourceId(null);
-    }
+    started.current = null;
+    activateAudio();
+    pending.current = { time: 0, play: true };
+    setSourceId(mediaSource(next)?.id);
   }
 
   function openFile(file) {
@@ -193,13 +190,22 @@ export function usePlayer() {
     onLoadedMetadata: (e) => setDuration(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0),
     onTimeUpdate: (e) => setTime(e.currentTarget.currentTime),
     onPlay: () => setPlaying(true),
+    onPlaying: () => {
+      if (started.current !== item?.id) {
+        started.current = item?.id;
+        onStarted(item);
+      }
+    },
     onPause: () => setPlaying(false),
-    onEnded: () => setPlaying(false),
+    onEnded: () => {
+      setPlaying(false);
+      onFinished(item);
+    },
   };
 
   return {
     item, source, sources, mediaProps, mediaKey, playing, time, duration, volume,
     setVolume, levels, setLevels, effectsAvailable, error, select, openFile,
-    changeSource, togglePlayback, seek,
+    changeSource, togglePlayback, seek, pause: () => media.current?.pause(),
   };
 }

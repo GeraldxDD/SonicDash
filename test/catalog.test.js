@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { audiusTrack, bestSource, commonsVideo, loadCatalog } from '../src/catalog.js';
+import { archiveTracks, audiusTrack, bestSource, commonsVideo, loadAlbum, loadCatalog, musicVideoMatch } from '../src/catalog.js';
 
 const track = { id: 'ABC', is_streamable: true, title: 'Jazz en vivo', user: { name: 'Grupo' } };
 const video = {
@@ -39,30 +39,81 @@ test('usa resoluciones reales, filtra URLs inesperadas y adapta el valor inicial
   assert.equal(bestSource(result.sources, () => false).id, 'original');
 });
 
-test('reutiliza búsquedas de música equivalentes y pasa la señal de cancelación a fetch', async (t) => {
-  const signal = new AbortController().signal;
+test('combina fuentes, conserva álbumes asociados y cancela búsquedas obsoletas', async (t) => {
+  const controller = new AbortController();
   const mocked = t.mock.method(globalThis, 'fetch', async (url, options) => {
-    assert.equal(new URL(url).searchParams.get('query'), 'Jazz en vivo');
-    assert.equal(options.signal, signal);
-    return Response.json({ data: [track] });
+    const target = new URL(url);
+    assert.equal(options.signal.aborted, false);
+    if (target.hostname === 'archive.org') {
+      return Response.json({ response: { docs: [{ identifier: 'jazz-1', title: 'Jazz en Vivo', licenseurl: 'https://creativecommons.org/licenses/by/4.0/' }] } });
+    }
+    assert.equal(target.searchParams.get('query'), 'Jazz en vivo');
+    return Response.json({ data: [{ ...track, album_backlink: { playlist_id: 123, playlist_name: 'En Vivo' } }] });
   });
-  const first = await loadCatalog('music', ' Jazz   en vivo ', '', signal);
-  const second = await loadCatalog('music', 'jazz en vivo', '', signal);
-  assert.equal(mocked.mock.callCount(), 1);
-  assert.equal(first[0].id, second[0].id);
+  const first = await loadCatalog('music', ' Jazz   en vivo ', controller.signal);
+  const second = await loadCatalog('music', 'jazz en vivo', controller.signal);
+  assert.equal(mocked.mock.callCount(), 2);
+  assert.equal(first.items[0].id, second.items[0].id);
+  assert.deepEqual(first.albums.map(({ id }) => id), ['archive:jazz-1', 'audius:123']);
+  controller.abort();
+  await assert.rejects(loadCatalog('music', 'jazz en vivo', controller.signal), { name: 'AbortError' });
 });
 
-test('YouTube requiere clave y texto, y no conserva resultados entre consultas', async (t) => {
-  const mocked = t.mock.method(globalThis, 'fetch', async (url) => {
-    const params = new URL(url).searchParams;
-    assert.equal(params.get('videoCategoryId'), '10');
-    assert.equal(params.get('videoEmbeddable'), 'true');
-    return Response.json({ items: [{ id: { videoId: 'xYU1234a_bc' }, snippet: { title: 'Directo', channelTitle: 'Canal' } }] });
+test('un catálogo caído conserva los resultados disponibles del otro', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url) => new URL(url).hostname === 'archive.org'
+    ? new Response('', { status: 503 }) : Response.json({ data: [track] }));
+  const result = await loadCatalog('music', 'Grupo Jazz en vivo');
+  assert.equal(result.items[0].id, 'music:ABC');
+  assert.equal(result.partial, true);
+});
+
+test('un álbum de Audius contiene todas las pistas públicas que devuelve su API', async (t) => {
+  const album = { id: 'audius:321', count: 3 };
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    assert.equal(new URL(url).pathname, '/v1/playlists/321/tracks');
+    return Response.json({ data: [track, { ...track, id: 'DEF', is_streamable: false }, { ...track, id: 'GHI' }] });
   });
-  assert.deepEqual(await loadCatalog('youtube', 'jazz', ''), []);
-  assert.deepEqual(await loadCatalog('youtube', '', 'fake-test-key'), []);
-  const results = await loadCatalog('youtube', 'jazz', 'fake-test-key');
-  assert.equal(results[0].link, 'https://www.youtube.com/watch?v=xYU1234a_bc');
-  await loadCatalog('youtube', 'jazz', 'fake-test-key');
-  assert.equal(mocked.mock.callCount(), 2);
+  const result = await loadAlbum(album);
+  assert.deepEqual(result.tracks.map(({ id }) => id), ['music:ABC', 'music:GHI']);
+  assert.equal(result.count, 3);
+});
+
+test('Archive conserva el orden, filtra archivos privados y exige una licencia abierta', () => {
+  const album = { id: 'archive:abc', artist: 'Grupo' };
+  const data = {
+    metadata: { licenseurl: 'https://creativecommons.org/publicdomain/mark/1.0/' },
+    files: [
+      { name: '2 Jazz.mp3', size: '120', track: '02' },
+      { name: '1 Jazz.mp3', size: '100', track: '01' },
+      { name: '1 Jazz-derived.mp3', size: '90', source: 'derivative', original: '1 Jazz.mp3' },
+      { name: 'demo.mp3', size: '80', private: 'true' },
+    ],
+  };
+  const tracks = archiveTracks(album, data);
+  assert.deepEqual(tracks.map(({ title }) => title), ['1 Jazz', '2 Jazz']);
+  assert.equal(tracks[0].download.url, 'https://archive.org/download/abc/1%20Jazz.mp3');
+  assert.equal(archiveTracks(album, { ...data, metadata: { licenseurl: 'https://creativecommons.org.example.com/licenses/by/4.0/' } }).length, 0);
+});
+
+test('un video asociado requiere que coincidan el título y el artista', () => {
+  const track = { title: 'Canción del Río', artist: 'Dúo Sur' };
+  const expected = { title: 'Duo Sur - Cancion del Rio (Video oficial)', artist: 'Otro' };
+  const wrong = { title: 'Cancion del Rio', artist: 'Duo Norte' };
+  assert.equal(musicVideoMatch(track, [wrong, expected]), expected);
+  assert.equal(musicVideoMatch(track, [wrong]), null);
+});
+
+test('la búsqueda de videos filtra resultados que no son musicales si falla la categoría', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const target = new URL(url);
+    if (target.hostname === 'archive.org') return Response.json({ response: { docs: [] } });
+    const term = target.searchParams.get('gsrsearch');
+    if (term.includes('deepcategory:Music_videos')) return Response.json({ error: { code: 'unavailable' } });
+    return Response.json({ query: { pages: [
+      { ...video, title: 'File:Vista general.webm' },
+      { ...video, pageid: 23, title: 'File:Concierto de Jazz.webm' },
+    ] } });
+  });
+  const result = await loadCatalog('video', 'Jazz y prueba');
+  assert.deepEqual(result.items.map(({ id }) => id), ['video:23']);
 });
