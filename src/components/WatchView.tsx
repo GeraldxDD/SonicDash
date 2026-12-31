@@ -1,3 +1,4 @@
+import { useSwipeToMini } from '../hooks/useSwipeToMini';
 import { PlaybackSound } from './PlaybackSound';
 import { claimMediaSession, pauseMediaSession, releaseMediaSession } from '../utils/mediaSession';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -51,17 +52,12 @@ interface WatchViewProps {
   isDisliked: boolean;
   isSubscribed: boolean;
   isWatchLater: boolean;
-  initialStreamUrl?: string;
-  initialResumeTime?: number;
-  initialShouldPlay?: boolean;
-  onMinimize: (handoff: {
-    currentTime: number;
-    duration: number;
-    isPlaying: boolean;
-    streamUrl?: string;
-  }) => void;
+  compact: boolean;
+  suspended: boolean;
+  onMinimize: () => void;
+  onExpand: () => void;
+  onClose: () => void;
   onAutoNext: (related?: VideoItem) => boolean;
-  onStreamReady?: (url: string, quality: string) => void;
   onSelectVideo: (video: VideoItem) => void;
   onOpenDownload: () => void;
   onOpenInMusic: (video: VideoItem) => void;
@@ -69,7 +65,6 @@ interface WatchViewProps {
   onToggleDislike: () => void;
   onToggleSubscribe: () => void;
   onToggleWatchLater: () => void;
-  onPlaybackSync: (state: { isPlaying: boolean; currentTime: number; duration: number }) => void;
 }
 
 const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
@@ -90,12 +85,12 @@ export function WatchView({
   isDisliked,
   isSubscribed,
   isWatchLater,
-  initialStreamUrl,
-  initialResumeTime,
-  initialShouldPlay = true,
+  compact,
+  suspended,
   onMinimize,
+  onExpand,
+  onClose,
   onAutoNext,
-  onStreamReady,
   onSelectVideo,
   onOpenDownload,
   onOpenInMusic,
@@ -103,7 +98,6 @@ export function WatchView({
   onToggleDislike,
   onToggleSubscribe,
   onToggleWatchLater,
-  onPlaybackSync,
 }: WatchViewProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const playerContainerRef = useRef<HTMLDivElement | null>(null);
@@ -113,19 +107,14 @@ export function WatchView({
   const prevSpeedRef = useRef<number>(settings.defaultSpeed || 1);
   const lastTapRef = useRef<{ time: number; side: 'left' | 'center' | 'right' }>({ time: 0, side: 'center' });
 
-  const shouldPlayRef = useRef(initialShouldPlay);
-  const pendingResumeTimeRef = useRef<number | null>(
-    initialResumeTime && initialResumeTime > 0 ? initialResumeTime : null
-  );
+  const shouldPlayRef = useRef(true);
+  const pendingResumeTimeRef = useRef<number | null>(null);
   const stallTimerRef = useRef<number | null>(null);
-  const [engine, setEngine] = useState<'loading' | 'native' | 'unavailable'>(
-    initialStreamUrl ? 'native' : 'loading'
-  );
+  const [engine, setEngine] = useState<'loading' | 'native' | 'unavailable'>('loading');
   const [retryTick, setRetryTick] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [currentTime, setCurrentTime] = useState(initialResumeTime || 0);
+  const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(video.durationSec || 0);
-  const [volume, setVolume] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
   const [speed, setSpeed] = useState(settings.defaultSpeed || 1);
   const [isHolding2x, setIsHolding2x] = useState(false);
@@ -141,7 +130,7 @@ export function WatchView({
   const [showQualityMenu, setShowQualityMenu] = useState(false);
   const [showSettingsSheet, setShowSettingsSheet] = useState(false);
   const [seekRipple, setSeekRipple] = useState<{ side: 'left' | 'right'; key: number } | null>(null);
-  const [selectedStreamUrl, setSelectedStreamUrl] = useState<string | undefined>(initialStreamUrl);
+  const [selectedStreamUrl, setSelectedStreamUrl] = useState<string | undefined>();
   useEffect(() => {
     const element = videoRef.current;
     return () => releaseMediaSession(element);
@@ -158,26 +147,14 @@ export function WatchView({
   const loadingMoreRelatedRef = useRef(false);
 
   useEffect(() => {
-    shouldPlayRef.current = initialShouldPlay;
-    pendingResumeTimeRef.current =
-      initialResumeTime && initialResumeTime > 0 ? initialResumeTime : null;
-    setEngine(initialStreamUrl ? 'native' : 'loading');
-    setSelectedStreamUrl(initialStreamUrl);
-    setCurrentTime(initialResumeTime || 0);
-    setDuration(video.durationSec || 0);
-    setIsPlaying(false);
-    setShowFullDesc(false);
-    setExtraComments([]);
-    setCommentsNextPage(null);
-    setExtraRelated([]);
-    setRelatedPage(1);
-    loadingMoreRelatedRef.current = false;
+    if (suspended) videoRef.current?.pause();
+  }, [suspended]);
+  useEffect(() => {
+    if (!compact) return;
     setShowSettingsSheet(false);
     setShowSpeedMenu(false);
     setShowQualityMenu(false);
-    setIsLocked(false);
-    setShowControls(true);
-  }, [video.id]);
+  }, [compact]);
 
   useEffect(() => {
     if (details && details.video.id === video.id) {
@@ -189,12 +166,6 @@ export function WatchView({
     let cancelled = false;
 
     const loadDirectAdFree = async () => {
-      if (initialStreamUrl && retryTick === 0) {
-        setSelectedStreamUrl(initialStreamUrl);
-        setEngine('native');
-        return;
-      }
-
       if (details?.playableStreamUrl && !details.playableStreamUrl.includes('googlevideo.com')) {
         const firstProg = details.progressiveFormats[0];
         const qLabel = details.videoRenditions?.find((entry) => entry.url === details.playableStreamUrl)?.label
@@ -202,7 +173,6 @@ export function WatchView({
         setSelectedStreamUrl(details.playableStreamUrl);
         setSelectedQualityLabel(qLabel);
         setEngine('native');
-        onStreamReady?.(details.playableStreamUrl, qLabel);
         return;
       }
 
@@ -218,7 +188,6 @@ export function WatchView({
           }
           setSelectedStreamUrl(hd.downloadUrl);
           setSelectedQualityLabel(hd.qualityLabel || '720p');
-          onStreamReady?.(hd.downloadUrl, hd.qualityLabel || '720p');
         },
       });
       if (cancelled) return;
@@ -228,7 +197,6 @@ export function WatchView({
         setSelectedStreamUrl(resolved.downloadUrl);
         setSelectedQualityLabel(qLabel);
         setEngine('native');
-        onStreamReady?.(resolved.downloadUrl, qLabel);
       } else {
         setSelectedStreamUrl(undefined);
         setEngine('unavailable');
@@ -239,7 +207,7 @@ export function WatchView({
     return () => {
       cancelled = true;
     };
-  }, [details?.playableStreamUrl, details?.progressiveFormats, initialStreamUrl, onStreamReady, retryTick, video.durationSec, video.id]);
+  }, [details?.playableStreamUrl, details?.progressiveFormats, retryTick, video.durationSec, video.id]);
 
   useEffect(() => {
     if (engine !== 'native' || !selectedStreamUrl) return;
@@ -370,6 +338,7 @@ export function WatchView({
   }, []);
 
   useEffect(() => {
+    if (compact) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         document.activeElement?.tagName === 'INPUT' ||
@@ -403,7 +372,7 @@ export function WatchView({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [seekBy, toggleFullscreen, togglePlay]);
+  }, [compact, seekBy, toggleFullscreen, togglePlay]);
 
   const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (isLocked || engine === 'loading') return;
@@ -426,8 +395,15 @@ export function WatchView({
     }
   };
 
+  const collapse = () => {
+    if (document.fullscreenElement === playerContainerRef.current) void document.exitFullscreen().catch(() => {});
+    onMinimize();
+  };
+  const swipe = useSwipeToMini(!compact && !isLocked ? collapse : undefined, handleStagePointerUp);
+
   const handleStageClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest('button, input')) return;
+    if (swipe.wasSwipe() || (e.target as HTMLElement).closest('button, input')) return;
+    if (compact) { onExpand(); return; }
     if (isLocked) {
       setShowUnlockHint(true);
       window.setTimeout(() => setShowUnlockHint(false), 2600);
@@ -474,7 +450,6 @@ export function WatchView({
       }
     }
 
-    onPlaybackSync({ isPlaying: !el.paused, currentTime: ct, duration: dur });
   };
 
   const handleScrub = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -596,6 +571,7 @@ export function WatchView({
   }, [activeVideo, baseRelated, extraRelated, relatedPage]);
 
   useEffect(() => {
+    if (compact) return;
     const el = relatedSentinelRef.current;
     if (!el || isLoading || relatedVideos.length === 0) return;
     const observer = new IntersectionObserver(
@@ -608,7 +584,7 @@ export function WatchView({
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [isLoading, loadMoreRelated, relatedVideos.length]);
+  }, [compact, isLoading, loadMoreRelated, relatedVideos.length]);
 
   const combinedComments = [...(details?.comments || []), ...extraComments];
   const totalCommentCount = details?.commentCount || combinedComments.length;
@@ -616,22 +592,20 @@ export function WatchView({
     aspectMode === 'fill' ? 'object-cover scale-[1.14]' : aspectMode === 'stretch' ? 'object-fill' : 'object-contain';
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-      className="mx-auto w-full max-w-[1440px] px-3 pt-3 pb-44 sm:px-5 sm:pt-4 lg:px-8"
+    <div hidden={suspended} className={compact
+      ? "fixed right-3 bottom-20 z-[45] w-[min(15rem,calc(100vw-1.5rem))] overflow-hidden rounded-2xl border border-white/15 bg-[var(--ytx-surface)] shadow-2xl"
+      : "mx-auto w-full max-w-[1440px] px-3 pt-3 pb-44 sm:px-5 sm:pt-4 lg:px-8"}
     >
       <div
         className={`grid gap-6 ${
-          theaterMode ? 'grid-cols-1' : 'grid-cols-1 xl:grid-cols-[minmax(0,1fr)_390px]'
+          (compact || theaterMode) ? 'grid-cols-1' : 'grid-cols-1 xl:grid-cols-[minmax(0,1fr)_390px]'
         }`}
       >
 
         <div className="min-w-0">
 
           <div className="relative">
-            {settings.ambientGlowEnabled && (
+            {!compact && settings.ambientGlowEnabled && (
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute -inset-4 -z-10 rounded-[32px] opacity-35 blur-3xl transition-opacity duration-500"
@@ -653,11 +627,15 @@ export function WatchView({
                 }
                 handleStagePointerUp();
               }}
-              onPointerDown={handleStagePointerDown}
-              onPointerUp={handleStagePointerUp}
-              onPointerCancel={handleStagePointerUp}
+              onPointerDown={(event) => {
+                swipe.handlers.onPointerDown(event);
+                if (!compact) handleStagePointerDown(event);
+              }}
+              onPointerMove={swipe.handlers.onPointerMove}
+              onPointerUp={(event) => { handleStagePointerUp(); swipe.handlers.onPointerUp(event); }}
+              onPointerCancel={() => { handleStagePointerUp(); swipe.handlers.onPointerCancel(); }}
               onClick={handleStageClick}
-              className="relative aspect-video w-full select-none overflow-hidden rounded-[20px] bg-black shadow-2xl ring-1 ring-white/10 sm:rounded-[22px]"
+              className="relative aspect-video w-full touch-pan-x select-none overflow-hidden rounded-[20px] bg-black shadow-2xl ring-1 ring-white/10 sm:rounded-[22px]"
             >
 
               {engine === 'native' && selectedStreamUrl && (
@@ -691,14 +669,13 @@ export function WatchView({
                   }}
                   onLoadedMetadata={(e) => {
                     const el = e.currentTarget;
-                    el.volume = volume;
                     el.playbackRate = speed;
                     if (el.duration && Number.isFinite(el.duration)) setDuration(el.duration);
                     if (pendingResumeTimeRef.current !== null) {
                       el.currentTime = pendingResumeTimeRef.current;
                       pendingResumeTimeRef.current = null;
                     }
-                    if (shouldPlayRef.current) void el.play().catch(() => {});
+                    if (shouldPlayRef.current && !suspended) void el.play().catch(() => {});
                   }}
                   onEnded={() => {
                     if (loopEnabled || !settings.autoplayEnabled || !onAutoNext(relatedVideos[0])) {
@@ -812,7 +789,7 @@ export function WatchView({
                 )}
               </AnimatePresence>
 
-              {isLocked && (
+              {!compact && isLocked && (
                 <div
                   className={`absolute top-3 left-3 z-30 transition-opacity duration-200 ${
                     showUnlockHint || showControls ? 'opacity-100' : 'opacity-45 hover:opacity-100'
@@ -834,7 +811,7 @@ export function WatchView({
                 </div>
               )}
 
-              {!isLocked && (
+              {!compact && !isLocked && (
                 <div
                   className={`pointer-events-none absolute inset-0 z-20 bg-gradient-to-b from-black/40 via-transparent to-black/62 transition-opacity duration-200 ${
                     showControls || !isPlaying || showSettingsSheet || engine === 'loading'
@@ -847,15 +824,7 @@ export function WatchView({
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => {
-                          const el = videoRef.current;
-                          onMinimize({
-                            currentTime: el?.currentTime ?? currentTime,
-                            duration: el?.duration || duration || activeVideo.durationSec || 0,
-                            isPlaying: el ? !el.paused : isPlaying,
-                            streamUrl: selectedStreamUrl,
-                          });
-                        }}
+                        onClick={collapse}
                         aria-label="Minimize to mini player"
                         title="Minimize to Mini Player"
                         className="kyant-glass-orb flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-white sm:h-9 sm:w-9"
@@ -977,26 +946,9 @@ export function WatchView({
                             aria-label={isMuted ? 'Unmute' : 'Mute'}
                             className="kyant-glass-orb flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-white"
                           >
-                            {isMuted || volume === 0 ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                            {isMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
                           </button>
-                          <input
-                            type="range"
-                            min={0}
-                            max={1}
-                            step={0.05}
-                            value={isMuted ? 0 : volume}
-                            aria-label="Volume"
-                            onChange={(e) => {
-                              const v = Number(e.target.value);
-                              setVolume(v);
-                              setIsMuted(v === 0);
-                              if (videoRef.current) {
-                                videoRef.current.volume = v;
-                                videoRef.current.muted = v === 0;
-                              }
-                            }}
-                            className="h-1 w-16 cursor-pointer accent-white"
-                          />
+
                         </div>
                       </div>
 
@@ -1152,7 +1104,7 @@ export function WatchView({
               )}
 
               <AnimatePresence>
-                {showSettingsSheet && (
+                {!compact && showSettingsSheet && (
                   <motion.div
                     initial={{ opacity: 0, x: 24 }}
                     animate={{ opacity: 1, x: 0 }}
@@ -1240,7 +1192,18 @@ export function WatchView({
             </div>
           </div>
 
-          <div className="mt-4 sm:mt-5">
+          {compact && (
+            <div className="flex items-center gap-2 px-2 py-1.5 text-sm">
+              <button type="button" className="min-w-0 flex-1 truncate text-left"
+                onClick={onExpand} aria-label={`Ampliar ${activeVideo.title}`}>{activeVideo.title}</button>
+              <button type="button" className="p-1" onClick={togglePlay}
+                aria-label={isPlaying ? 'Pausar' : 'Reproducir'}>{isPlaying ? <Pause size={17} /> : <Play size={17} />}</button>
+              <button type="button" className="p-1" onClick={onClose}
+                aria-label="Cerrar minirreproductor"><X size={17} /></button>
+            </div>
+          )}
+
+          <div className={compact ? 'hidden' : 'mt-4 sm:mt-5'}>
             <h1 className="font-display text-lg font-bold leading-snug text-[var(--ytx-text)] sm:text-2xl">
               {activeVideo.title}
             </h1>
@@ -1263,7 +1226,8 @@ export function WatchView({
               </button>
             </div>
 
-            <PlaybackSound media={videoRef} url={engine === 'native' ? selectedStreamUrl : undefined} />
+            <PlaybackSound media={videoRef} url={engine === 'native' ? selectedStreamUrl : undefined}
+              alternatives={details?.videoRenditions?.filter(({ label }) => label === selectedQualityLabel)} />
 
             {showFullDesc && (
               <div className="mt-3 rounded-2xl border border-[var(--ytx-border)] bg-[var(--ytx-surface)] p-4 text-sm leading-relaxed text-[var(--ytx-text-muted)]">
@@ -1474,7 +1438,7 @@ export function WatchView({
           </div>
         </div>
 
-        <aside className="min-w-0">
+        <aside className={compact ? 'hidden' : 'min-w-0'}>
           <h2 className="font-display mb-3.5 text-lg font-bold text-[var(--ytx-text)]">More videos</h2>
           {isLoading && relatedVideos.length === 0 ? (
             <div className="space-y-3">
@@ -1549,6 +1513,6 @@ export function WatchView({
           )}
         </aside>
       </div>
-    </motion.div>
+    </div>
   );
 }

@@ -1173,6 +1173,9 @@ fun BitChordMusicPlayer(
             lyricsLoading = false
         }
     }
+    var coverDrag by remember(item.id) { mutableFloatStateOf(0f) }
+    val collapseDistance = with(LocalDensity.current) { 64.dp.toPx() }
+
     val albumScale by animateFloatAsState(
         targetValue = if (state.isPlaying) 1.0f else 0.92f,
         animationSpec = spring(dampingRatio = 0.7f, stiffness = 400f),
@@ -1285,6 +1288,15 @@ fun BitChordMusicPlayer(
                     modifier = Modifier
                         .fillMaxWidth(0.92f)
                         .aspectRatio(1f)
+                        .draggable(
+                            state = rememberDraggableState { delta -> coverDrag = (coverDrag + delta).coerceAtLeast(0f) },
+                            orientation = Orientation.Vertical,
+                            onDragStarted = { coverDrag = 0f },
+                            onDragStopped = {
+                                if (coverDrag >= collapseDistance) onCollapse()
+                                coverDrag = 0f
+                            },
+                        )
                         .graphicsLayer {
                             scaleX = albumScale
                             scaleY = albumScale
